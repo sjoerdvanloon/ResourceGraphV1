@@ -74,7 +74,7 @@ test("runs: comparing two runs shows the makespan, per-kind changes and the crit
   const cases = c.kinds.find((k) => k.kind === "Case");
   assert.ok(cases?.a && cases.b && cases.b.meanMs > cases.a.meanMs * 5);
   assert.equal(c.kinds[0].kind, "Case", "sorted by time on the critical path");
-  assert.equal(c.path[1].kinds[c.path[1].kinds.length - 1][0], "Case", "B's path ends in a case");
+  assert.ok(c.path[1].kinds.some(([kind]) => kind === "Case"), "B's path runs through the cases");
   assert.ok(c.path[0].calls > 0 && c.path[1].calls > 0);
   const same = compareRuns(a, a);
   assert.deepEqual([same.onlyOnA, same.onlyOnB], [[], []]);

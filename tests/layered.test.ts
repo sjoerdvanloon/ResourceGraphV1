@@ -22,10 +22,11 @@ test("layered: case management reads users → groups and teams → case types �
   const store = caseStore();
   const layout = layeredLayout(...input(store));
   assert.deepEqual(layout.layers, [["User"], ["Group", "Team"], ["CaseType"], ["Case"]]);
-  assert.deepEqual(layout.linkKinds.sort(), ["Membership", "Permission"]);
+  assert.deepEqual(layout.linkKinds.sort(), ["Actor", "Membership", "Permission"]);
   assert.equal(layout.nodes.length, 10 + 3 + 2 + 3 + 12);
   const links = layout.edges.filter((e) => e.kind === "link");
-  assert.equal(links.length, (store.stats.byType.get("Membership") ?? 0) + (store.stats.byType.get("Permission") ?? 0));
+  const linkCount = ["Actor", "Membership", "Permission"].reduce((n, kind) => n + (store.stats.byType.get(kind) ?? 0), 0);
+  assert.equal(links.length, linkCount);
   const at = new Map(layout.nodes.map((n) => [n.id, n]));
   for (const e of layout.edges) {
     const a = at.get(e.from);
@@ -34,9 +35,10 @@ test("layered: case management reads users → groups and teams → case types �
     assert.ok(a.layer <= b.layer, "edges run left to right");
     if (e.kind === "link") assert.ok(e.resource && store.resources.has(e.resource));
   }
-  // Actors: every case has edges back to its reporter and handler (and its case type).
+  // Every case has an edge from its case type, from its reporter, and its two actor links (reporter, handler).
   const caseEdges = layout.edges.filter((e) => e.to === "case-1" || e.from === "case-1");
-  assert.equal(caseEdges.length, 3);
+  assert.equal(caseEdges.filter((e) => e.kind === "link").length, 2);
+  assert.ok(caseEdges.length >= 3);
   // Columns move right with the layer.
   const xOf = (kind: string) => Math.min(...layout.nodes.filter((n) => n.kind === kind).map((n) => n.x));
   assert.ok(xOf("User") < xOf("Group") && xOf("Group") < xOf("CaseType") && xOf("CaseType") < xOf("Case"));

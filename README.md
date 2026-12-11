@@ -29,9 +29,12 @@ concurrent calls. The prototype repository is unchanged; no code was copied over
 
 - **Simulate**: four built-in scenarios with knobs for speed, concurrency, failure rate and retries. **Case
   management** is a creation script: users, groups and teams, memberships (a user in a group or team), permissions (a
-  group, team or user gets a role on a case type) and cases (with a subject, a reporter and a handler). Each resource
+  group, team or user gets a role on a case type), cases (with a subject and a reporter) and actors (a case linked to its
+  reporter and its handler). Each resource
   waits until what it needs is created; latency is set per kind with jitter, and users, memberships, permissions and
-  cases can be created in batches. The discovery scenarios (cloud deployment, web crawler, package resolver) add
+  cases can be created in batches. Every scenario creates its resources in steps (a collection and an operation, such
+  as "Cases" / "createCase"), and case, actor and permission calls carry the case type as an attribute. The discovery
+  scenarios (cloud deployment, web crawler, package resolver) add
   latency, fan-out and the maximum number of nodes (up to 20,000). The same seed and knobs give the same run. "Run at
   once" skips the waiting.
 - **Replay**: paste or upload an NDJSON log, or load the sample (`public/examples/sample.ndjson`), then play it at
@@ -110,7 +113,7 @@ marked **v2**; a version-1 log is a valid version-2 log without them.
 
 | `event` | Fields | Meaning |
 | --- | --- | --- |
-| `call.started` | `call`, `resource`?, `resources`? (**v2**), `parent`?, `label`?, `operation`? (**v2**), `collection`? (**v2**), `step`? (**v2**) | A call started (it got a slot). `resource` is what it resolves; a batch call lists every resource it creates in `resources`; `parent` is the resource whose work started it. `operation` is what the call does (`createUser`), `collection` the group it belongs to (`Users`), `step` the id of the run's step that made it |
+| `call.started` | `call`, `resource`?, `resources`? (**v2**), `parent`?, `label`?, `operation`? (**v2**), `collection`? (**v2**), `step`? (**v2**), `attrs`? (**v2**) | A call started (it got a slot). `resource` is what it resolves; a batch call lists every resource it creates in `resources`; `parent` is the resource whose work started it. `operation` is what the call does (`createUser`), `collection` the group it belongs to (`Users`), `step` the id of the run's step that made it. `attrs` (**v2**, an object of up to 20 text, number or true/false values) are the call's own attributes, such as `{"caseType":"Complaint"}`, which the steps view can group by |
 | `step.started` (**v2**) | `step`, `operation`?, `collection`?, `parent`?, `label`? | A step of the script began (`Users` / `createUser`). `parent` is the step it runs in, so steps nest |
 | `step.ended` (**v2**) | `step`, `error`? | The step ended; `error` when it threw |
 | `resource.ready` (**v2**) | `id` | The resource's dependencies are done; from now on it only waits for a slot |
@@ -168,7 +171,7 @@ await rec.step("Groups", "createGroup", async (s) => {
 await rec.close();
 ```
 
-- `create(kind, id, fn, { dependsOn, parent, label, operation, collection, retries })` records the resource as asked
+- `create(kind, id, fn, { dependsOn, parent, label, operation, collection, attrs, retries })` records the resource as asked
   for, waits until everything in `dependsOn` is created (a failed dependency marks it failed without a call and throws
   `DependencyFailedError`), waits for a free slot when `concurrency` is set, then runs and times `fn`, with retries.
   It returns what `fn` returns. Dependencies must have been passed to `create` before, though they may still be

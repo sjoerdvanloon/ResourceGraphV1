@@ -32,7 +32,8 @@ test("case management: the defaults create 10 users, their groups and teams, per
   assert.equal(store.info.name, "Case management");
   assert.equal(store.info.concurrency, 8);
   for (const r of store.resources.values()) {
-    if (r.type === "Case") assert.equal(r.dependsOn.length, 3, "a case needs its case type, reporter and handler");
+    if (r.type === "Case") assert.equal(r.dependsOn.length, 2, "a case needs its case type and its reporter");
+    if (r.type === "Actor") assert.equal(r.dependsOn.length, 2, "an actor needs its case and its user");
     if (r.type === "Membership" || r.type === "Permission") assert.equal(r.dependsOn.length, 2);
   }
 });

@@ -3,13 +3,15 @@
 // until the resources it needs are created:
 //   a membership needs its user and its group or team;
 //   a permission needs its group, team or user and its case type;
-//   a case needs its case type and its actors (a reporter and a handler, both users).
-// Latency is per kind, with jitter; memberships, permissions, cases and users can be created in batches.
-// Every name is made up.
-import type { Scenario, ScenarioContext, ScenarioParam, SimResource, Spawn } from "./engine.ts";
+//   a case needs its case type and the user who reports it;
+//   an actor links a case to a user (its reporter and its handler), so it needs both.
+// Latency is per kind, with jitter; memberships, permissions, cases, actors and users can be created in batches.
+// Each kind is created by a step (collection and operation, as in the steps view); case, actor and permission calls
+// carry the case type as an attribute. Every name is made up.
+import type { Scenario, ScenarioContext, ScenarioParam, SimResource, Spawn, StepDef } from "./engine.ts";
 import { pick } from "../rng.ts";
 
-export const CASE_KINDS = ["User", "Group", "Team", "CaseType", "Membership", "Permission", "Case"] as const;
+export const CASE_KINDS = ["User", "Group", "Team", "CaseType", "Membership", "Permission", "Case", "Actor"] as const;
 export type CaseKind = (typeof CASE_KINDS)[number];
 
 const DEFAULT_LATENCY: Record<CaseKind, number> = {
@@ -20,9 +22,21 @@ const DEFAULT_LATENCY: Record<CaseKind, number> = {
   Membership: 120,
   Permission: 200,
   Case: 500,
+  Actor: 150,
 };
 
-const BATCHABLE: readonly CaseKind[] = ["User", "Membership", "Permission", "Case"];
+export const CASE_STEPS: Record<CaseKind, StepDef> = {
+  User: { collection: "Users", operation: "createUser" },
+  Group: { collection: "Groups & teams", operation: "createGroup" },
+  Team: { collection: "Groups & teams", operation: "createTeam" },
+  Membership: { collection: "Groups & teams", operation: "addMember" },
+  CaseType: { collection: "Case types", operation: "createCaseType" },
+  Permission: { collection: "Case types", operation: "grantPermission" },
+  Case: { collection: "Cases", operation: "createCase" },
+  Actor: { collection: "Cases", operation: "linkActor" },
+};
+
+const BATCHABLE: readonly CaseKind[] = ["User", "Membership", "Permission", "Case", "Actor"];
 
 const PARAMS: ScenarioParam[] = [
   { key: "users", label: "Users", min: 1, max: 2000, step: 1, value: 10, group: "counts" },
@@ -105,6 +119,7 @@ function plan(ctx: ScenarioContext): Spawn[] {
   const groups: string[] = [];
   const teams: string[] = [];
   const caseTypes: string[] = [];
+  const caseTypeName = new Map<string, string>();
 
   for (let i = 0; i < count(ctx, "users"); i++) {
     const id = `user-${i + 1}`;
@@ -125,7 +140,8 @@ function plan(ctx: ScenarioContext): Spawn[] {
   for (let i = 0; i < count(ctx, "caseTypes"); i++) {
     const id = `casetype-${i + 1}`;
     caseTypes.push(id);
-    spawns.push({ type: "CaseType", id, label: nth(CASE_TYPES, i) });
+    caseTypeName.set(id, nth(CASE_TYPES, i));
+    spawns.push({ type: "CaseType", id, label: nth(CASE_TYPES, i), data: { caseType: nth(CASE_TYPES, i) } });
   }
 
   // Memberships: every user joins a group (sometimes two) and, when there are teams, one team.
@@ -157,27 +173,40 @@ function plan(ctx: ScenarioContext): Spawn[] {
         label: `${role} on ${caseType} for ${holder}`,
         parent: caseType,
         dependsOn: [holder, caseType],
-        data: { role },
+        data: { role, caseType: caseTypeName.get(caseType) ?? caseType },
       });
     }
   }
 
-  // Cases: each has a subject, a reporter and a handler.
+  // Cases: each has a subject and is reported by a user; then its actors link it to its reporter and its handler.
   let caseNumber = 0;
+  const actors: Spawn[] = [];
   for (const caseType of caseTypes) {
+    const typeName = caseTypeName.get(caseType) ?? caseType;
     for (let i = 0; i < count(ctx, "casesPerType"); i++) {
       caseNumber++;
+      const id = `case-${caseNumber}`;
       const [reporter, handler] = twoOf(users, rng);
       spawns.push({
         type: "Case",
-        id: `case-${caseNumber}`,
+        id,
         label: `#${caseNumber} ${pick(rng, SUBJECTS)}`,
         parent: caseType,
-        dependsOn: [caseType, reporter, handler],
-        data: { reporter, handler },
+        dependsOn: [caseType, reporter],
+        data: { reporter, handler, caseType: typeName },
       });
+      for (const [role, user] of [["reporter", reporter], ["handler", handler]] as const)
+        actors.push({
+          type: "Actor",
+          id: `actor:${id}>${role}`,
+          label: `${user} as ${role} of #${caseNumber}`,
+          parent: id,
+          dependsOn: [user, id],
+          data: { role, caseType: typeName },
+        });
     }
   }
+  spawns.push(...actors);
   return spawns;
 }
 
@@ -185,8 +214,17 @@ export const caseManagement: Scenario = {
   id: "cases",
   name: "Case management",
   description:
-    "A creation script: users, groups and teams, memberships, permissions on case types, and cases with a reporter and a handler. Each resource waits for the ones it needs; latency is per kind.",
+    "A creation script: users, groups and teams, memberships, permissions on case types, and cases with a reporter and a handler linked as actors. Each resource waits for the ones it needs; latency is per kind.",
   types: CASE_KINDS,
+  steps: CASE_STEPS,
+  attributes(resource: SimResource): Record<string, string> | undefined {
+    const out: Record<string, string> = {};
+    if (resource.type === "Case" || resource.type === "Actor" || resource.type === "Permission") {
+      if (typeof resource.data.caseType === "string") out.caseType = resource.data.caseType;
+    }
+    if ((resource.type === "Actor" || resource.type === "Permission") && typeof resource.data.role === "string") out.role = resource.data.role;
+    return out;
+  },
   defaults: { concurrency: 8, failureRate: 0.02, maxRetries: 2, maxNodes: 20000 },
   knobs: ["concurrency", "failureRate", "maxRetries"],
   params: PARAMS,
@@ -206,6 +244,7 @@ export const caseManagement: Scenario = {
     if (resource.type === "Permission") return "POST /permissions";
     if (resource.type === "CaseType") return "POST /case-types";
     if (resource.type === "Case") return `POST /case-types/${resource.parent ?? "?"}/cases`;
+    if (resource.type === "Actor") return `POST /cases/${resource.parent ?? "?"}/actors`;
     return `POST /${resource.type.toLowerCase()}s`;
   },
 };

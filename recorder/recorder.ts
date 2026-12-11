@@ -45,6 +45,8 @@ export interface CreateOptions {
   operation?: string;
   /** The group it belongs to ("Users"); defaults to the step's collection. */
   collection?: string;
+  /** The call's own attributes, which the steps view can group by ({ caseType: "Complaint" }). */
+  attrs?: Record<string, string | number | boolean>;
   retries?: number;
 }
 
@@ -213,6 +215,7 @@ export function createRecorder(options: RecorderOptions): Recorder {
       operation: opts.operation ?? step?.operation,
       collection: opts.collection ?? step?.collection,
       step: step?.id,
+      attrs: opts.attrs && Object.keys(opts.attrs).length ? opts.attrs : undefined,
     });
     const retries = Math.max(0, Math.floor(opts.retries ?? options.retries ?? 0));
     try {

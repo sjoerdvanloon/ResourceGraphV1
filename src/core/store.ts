@@ -23,6 +23,8 @@ export interface CallRecord {
   operation?: string;
   collection?: string;
   step?: string;
+  /** The call's own attributes, for grouping ({"caseType": "Complaint"}). */
+  attrs?: Record<string, string>;
   status: CallStatus;
   start: number;
   end?: number;
@@ -269,6 +271,7 @@ export class GraphStore {
         };
         if (event.operation) call.operation = event.operation;
         if (event.collection) call.collection = event.collection;
+        if (event.attrs) call.attrs = { ...event.attrs };
         if (event.step) {
           call.step = event.step;
           this.steps.get(event.step)?.calls.push(call.id);

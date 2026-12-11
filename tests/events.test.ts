@@ -91,6 +91,10 @@ test("version 2: steps, and a call's operation, collection and step", () => {
   assert.deepEqual(started.ok && started.event, { event: "step.started", step: "s2", operation: "addMembers", collection: "Groups", parent: "s1", ts: 1 });
   const ended = parseEvent({ event: "step.ended", step: "s2", error: "boom", ts: 2 }, now);
   assert.deepEqual(ended.ok && ended.event, { event: "step.ended", step: "s2", error: "boom", ts: 2 });
+  const attrs = parseEvent({ event: "call.started", call: "c", attrs: { caseType: "Complaint", priority: 2, urgent: true, empty: "" }, ts: 1 }, now);
+  assert.deepEqual(attrs.ok && attrs.event, { event: "call.started", call: "c", attrs: { caseType: "Complaint", priority: "2", urgent: "true" }, ts: 1 });
+  assert.equal(parseEvent({ event: "call.started", call: "c", attrs: ["x"], ts: 1 }, now).ok, false);
+  assert.equal(parseEvent({ event: "call.started", call: "c", attrs: { nested: { a: 1 } }, ts: 1 }, now).ok, false);
   assert.equal(parseEvent({ event: "step.started", ts: 1 }, now).ok, false);
   assert.equal(parseEvent({ event: "step.started", step: "s1", parent: "s1", ts: 1 }, now).ok, false);
 });

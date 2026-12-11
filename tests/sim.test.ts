@@ -59,7 +59,7 @@ test("no failures without a failure rate; every call fails without retries at 10
   (sim.settings as { failureRate: number }).failureRate = 1;
   (sim.settings as { maxRetries: number }).maxRetries = 0;
   const bad = sim.runToEnd();
-  assert.deepEqual([...new Set(bad.map((e) => e.event))].sort(), ["call.failed", "call.started", "resource.discovered", "run.info"]);
+  assert.deepEqual([...new Set(bad.map((e) => e.event))].sort(), ["call.failed", "call.started", "resource.discovered", "run.info", "step.ended", "step.started"]);
 });
 
 test("drainUntil moves the clock in steps and gives each event once", () => {
