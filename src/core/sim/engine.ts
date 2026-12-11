@@ -75,6 +75,8 @@ export type Spawn =
       parent?: string;
       data?: Record<string, string | number>;
       dependsOn?: string[];
+      /** Also waits for these, without an edge (a wave barrier). */
+      waitFor?: string[];
     }
   | { existing: string };
 
@@ -130,6 +132,8 @@ export interface Scenario {
   jitter?(ctx: ScenarioContext): number;
   /** Every call takes exactly its base latency: no spread, no slow tail (a replay of recorded times). */
   exact?: boolean;
+  /** This resource's chance that a call attempt fails, instead of the run's failure rate. */
+  failureRate?(resource: SimResource): number | undefined;
   /** Resources of this type created in one call, at most. */
   batchSize?(type: string, ctx: ScenarioContext): number;
   /** The step that creates each type (its collection and operation); `stepFor` falls back to "create <type>". */
@@ -374,21 +378,23 @@ export class Simulation {
     if (parent) event.parent = parent.id;
     if (via) event.via = via;
     this.#emit(event);
-    const deps: string[] = [];
+    const deps = new Set<string>();
     for (const target of spawn.dependsOn ?? [])
-      if (this.resources.has(target) && target !== id && !deps.includes(target)) {
-        deps.push(target);
+      if (this.resources.has(target) && target !== id && !deps.has(target)) {
+        deps.add(target);
         this.#emit({ event: "edge.added", ts: this.#ts(), from: id, to: target, kind: "depends" });
       }
+    // Waits that are not drawn: a whole wave the resource waits for, without an edge to every item in it.
+    for (const target of spawn.waitFor ?? []) if (this.resources.has(target) && target !== id) deps.add(target);
     if (!this.scenario.waitForDependencies) {
       this.#queue.push(id);
       return;
     }
-    if (deps.some((d) => this.#lost.has(d))) {
+    if ([...deps].some((d) => this.#lost.has(d))) {
       this.#lose(id);
       return;
     }
-    const open = deps.filter((d) => !this.#created.has(d));
+    const open = [...deps].filter((d) => !this.#created.has(d));
     if (open.length === 0) {
       this.#ready(id);
       return;
@@ -519,7 +525,8 @@ export class Simulation {
     if (!call) return;
     const resource = this.resources.get(call.resources[0]);
     if (!resource) return;
-    const failed = this.#rng() < this.settings.failureRate;
+    const rate = this.scenario.failureRate?.(resource) ?? this.settings.failureRate;
+    const failed = this.#rng() < rate;
     if (failed && call.attempt <= this.settings.maxRetries) {
       call.attempt++;
       this.#emit({ event: "call.retried", ts: this.#ts(), call: call.id, attempt: call.attempt, error: this.#errorText() });

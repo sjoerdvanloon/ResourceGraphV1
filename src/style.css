@@ -1283,3 +1283,171 @@ button.instance-row:hover {
     display: none;
   }
 }
+
+/* ---------------------------------------------------------------- Arrange pages */
+
+.page {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.page-runs {
+  flex: 1;
+}
+
+.page-nav {
+  min-width: 0;
+  overflow-x: auto;
+}
+
+.arr-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+
+.arr-title {
+  max-width: 62rem;
+}
+
+.arr-actions,
+.arr-new-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.arr-status:empty {
+  display: none;
+}
+
+.arr-new {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px 14px;
+  max-height: none;
+}
+
+.arr-new .field {
+  min-width: 12rem;
+}
+
+.arr-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(240px, 300px);
+  gap: 12px;
+  align-items: start;
+}
+
+.arr-main,
+.arr-blocks {
+  max-height: none;
+}
+
+.arr-main .chip-row {
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+
+.arr-table-wrap {
+  overflow-x: auto;
+}
+
+.arr-table td {
+  vertical-align: top;
+}
+
+.arr-table td:first-child .hint {
+  font-size: 0.8rem;
+}
+
+.arr-table td:first-child {
+  min-width: 11rem;
+}
+
+.arr-row-actions {
+  justify-content: flex-start;
+  display: flex;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.arr-table .suite-row th {
+  text-align: left;
+  color: var(--sj-ink);
+  padding-top: 12px;
+}
+
+.sparkline {
+  display: block;
+  margin-left: auto;
+}
+
+.sparkline polyline {
+  fill: none;
+  stroke: var(--sj-info, #5b8fd6);
+  stroke-width: 1.5;
+}
+
+.sparkline circle {
+  fill: var(--sj-info, #5b8fd6);
+}
+
+.block-list {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.block-item {
+  display: grid;
+  grid-template-columns: 1.6rem minmax(0, 1fr);
+  gap: 8px;
+  align-items: start;
+}
+
+.block-item .hint {
+  margin: 0;
+  font-size: 0.8rem;
+}
+
+.block-mark {
+  display: inline-grid;
+  place-items: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  border-radius: 4px;
+  background: var(--sj-info-surface);
+  color: var(--sj-info-ink);
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+
+@media (max-width: 760px) {
+  .arr-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .arr-table .col-reuse,
+  .arr-table .col-spark,
+  .arr-table .col-resources {
+    display: none;
+  }
+  .arr-table th,
+  .arr-table td {
+    padding: 4px 4px;
+  }
+  .arr-table td:first-child {
+    min-width: 0;
+  }
+  .arr-main {
+    padding: 10px 8px;
+  }
+}

@@ -1,10 +1,25 @@
 # Resource Graph
 
-Watch a graph of resources build up live while many asynchronous calls discover them. A call resolves a resource; a
-resource can have children and dependencies, which start further calls. Resources are coloured by state (pending,
-in progress, done, failed), and the page keeps live counters: calls in flight, done and failed, retries, throughput
-and the critical path. It is also a tool for timing resource creation: a waterfall of every call, statistics per
-kind, and a ranking of where making calls faster would shorten the whole run most.
+**Test data, arranged before the tests run.** Resource Graph is a tool for the Arrange step of automated tests:
+everything your tests need to exist before they start (users, groups and teams, case types with permissions, cases with
+their actors), described once as a blueprint, arranged in waves, and handed to the tests by name.
+
+- An **arrangement** is a recipe for one suite's test data, described by a **blueprint**: a tree of what the tests need.
+  Each node has a kind, how many, a name pattern, what it needs first, how widely it is shared (per test, per suite,
+  per pipeline), what to do when it already exists (reuse by name, skip, make new) and whether to delete it afterwards.
+- A **block** is a reusable part of a blueprint from the library ("Ten users", "Support team with members"); change it
+  once and every arrangement that uses it changes with it.
+- An **arrange run** makes or finds everything in waves (by dependency depth); every step ends reused, created,
+  retried or failed, and the tests get named handles (`env.users.reporter`, `env.cases[0]`).
+
+The pages: **Arrangements** (every arrangement per suite with its tests, resources, reuse, last ten times, time and
+health; the blocks; New arrangement; import and export as a `resourcegraph.arrange` JSON file) and **Arrange runs** (a
+saved run in the run tools below: steps, instances, hierarchy, large graph, waterfall, timing and runs). A first visit
+gets a simulated history of ten pipelines, so there is something to look at.
+
+Underneath it is still the run tool it grew from: a graph of resources built live by many asynchronous calls, with live
+counters, a waterfall of every call, statistics per kind, and a ranking of where making calls faster would shorten the
+whole run most.
 
 Live at **https://resourcegraph.sjoerdvanloon.nl** (also `https://resourcegraphv1.vercel.app`). A static site: no
 server, no accounts, nothing leaves your browser.
