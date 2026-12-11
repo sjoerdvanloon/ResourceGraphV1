@@ -1,9 +1,15 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { parseEvent, type GraphEvent } from "../src/core/events.ts";
-import { clampSettings, Simulation } from "../src/core/sim/engine.ts";
+import { clampSettings, Simulation, type Scenario } from "../src/core/sim/engine.ts";
 import { SCENARIOS } from "../src/core/sim/scenarios.ts";
 import { GraphStore } from "../src/core/store.ts";
+
+function scenarioById(id: string): Scenario {
+  const scenario = SCENARIOS.find((s) => s.id === id);
+  assert.ok(scenario, id);
+  return scenario;
+}
 
 function maxInFlight(events: GraphEvent[]): number {
   let now = 0;
@@ -15,7 +21,7 @@ function maxInFlight(events: GraphEvent[]): number {
   return max;
 }
 
-for (const scenario of SCENARIOS) {
+for (const scenario of SCENARIOS.filter((s) => !s.waitForDependencies)) {
   test(`${scenario.name}: builds thousands of resources within the knobs, as valid events`, () => {
     const sim = new Simulation(scenario, { maxNodes: 3000, concurrency: 20, failureRate: 0.05, maxRetries: 2, seed: 7 }, 1_000_000);
     const events = sim.runToEnd();
@@ -37,7 +43,7 @@ for (const scenario of SCENARIOS) {
 }
 
 test("the same seed and knobs give the same run; another seed a different one", () => {
-  const scenario = SCENARIOS[0];
+  const scenario = scenarioById("cloud");
   const a = new Simulation(scenario, { seed: 3, maxNodes: 500 }).runToEnd();
   const b = new Simulation(scenario, { seed: 3, maxNodes: 500 }).runToEnd();
   const c = new Simulation(scenario, { seed: 4, maxNodes: 500 }).runToEnd();
@@ -46,26 +52,26 @@ test("the same seed and knobs give the same run; another seed a different one", 
 });
 
 test("no failures without a failure rate; every call fails without retries at 100%", () => {
-  const ok = new Simulation(SCENARIOS[1], { failureRate: 0, maxNodes: 300 }).runToEnd();
+  const ok = new Simulation(scenarioById("crawler"), { failureRate: 0, maxNodes: 300 }).runToEnd();
   assert.equal(ok.filter((e) => e.event === "call.failed" || e.event === "call.retried").length, 0);
-  const sim = new Simulation(SCENARIOS[1], { maxNodes: 300 });
+  const sim = new Simulation(scenarioById("crawler"), { maxNodes: 300 });
   // failureRate is clamped to 0.5 at most; force every attempt to fail by reaching past the knob.
   (sim.settings as { failureRate: number }).failureRate = 1;
   (sim.settings as { maxRetries: number }).maxRetries = 0;
   const bad = sim.runToEnd();
-  assert.deepEqual([...new Set(bad.map((e) => e.event))].sort(), ["call.failed", "call.started", "resource.discovered"]);
+  assert.deepEqual([...new Set(bad.map((e) => e.event))].sort(), ["call.failed", "call.started", "resource.discovered", "run.info"]);
 });
 
 test("drainUntil moves the clock in steps and gives each event once", () => {
-  const whole = new Simulation(SCENARIOS[2], { maxNodes: 400, seed: 9 }, 0).runToEnd();
-  const sim = new Simulation(SCENARIOS[2], { maxNodes: 400, seed: 9 }, 0);
+  const whole = new Simulation(scenarioById("packages"), { maxNodes: 400, seed: 9 }, 0).runToEnd();
+  const sim = new Simulation(scenarioById("packages"), { maxNodes: 400, seed: 9 }, 0);
   const stepped: GraphEvent[] = [];
   for (let t = 0; !sim.done; t += 37) stepped.push(...sim.drainUntil(t));
   assert.deepEqual(stepped, whole);
 });
 
 test("the package resolver shares popular packages (dependency edges), the crawler links back", () => {
-  for (const scenario of SCENARIOS.slice(1)) {
+  for (const scenario of [scenarioById("crawler"), scenarioById("packages")]) {
     const events = new Simulation(scenario, { maxNodes: 2000, seed: 2 }).runToEnd();
     assert.ok(events.filter((e) => e.event === "edge.added").length > 20, scenario.id);
   }

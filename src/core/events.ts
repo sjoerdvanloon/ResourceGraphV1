@@ -1,7 +1,12 @@
-// The event format, version 1. Every way in (the page API, an NDJSON log, a live stream, the simulator) speaks it.
+// The event format, version 2. Every way in (the page API, an NDJSON log, a live stream, the simulator, the recorder)
+// speaks it. Version 2 adds timing: `resource.ready` (its dependencies are done), batch calls (`resources` on
+// `call.started`) and `run.info`. Version 1 lines are still read: they are version 2 without the new parts.
 // Pure TypeScript: no DOM. The README documents the same format for people writing their own producers.
 
-export const EVENT_FORMAT_VERSION = 1;
+export const EVENT_FORMAT_VERSION = 2;
+export const EVENT_FORMAT_VERSIONS: readonly number[] = [1, 2];
+export const RUN_SOURCES = ["simulated", "replayed", "live", "recorded"] as const;
+export type RunSource = (typeof RUN_SOURCES)[number];
 
 export const RESOURCE_STATES = ["pending", "in_progress", "done", "failed"] as const;
 export type ResourceState = (typeof RESOURCE_STATES)[number];
@@ -10,19 +15,38 @@ export const EDGE_KINDS = ["child", "depends"] as const;
 export type EdgeKind = (typeof EDGE_KINDS)[number];
 
 interface Base {
-  /** Format version; optional, 1 when left out. */
-  v?: 1;
+  /** Format version, 1 or 2; optional. */
+  v?: 1 | 2;
   /** Milliseconds: a Unix epoch time or any clock that only moves forward. ISO strings are turned into this. */
   ts: number;
 }
 
-/** A call (an HTTP request, a query, a job) started. `resource` is what it resolves; `parent` is the resource whose work started it. */
+/**
+ * A call (an HTTP request, a query, a job) started. `resource` is what it resolves; `parent` is the resource whose work
+ * started it. Version 2: `resources` lists every resource a batch call creates (`resource` is then the first).
+ */
 export interface CallStarted extends Base {
   event: "call.started";
   call: string;
   resource?: string;
+  resources?: string[];
   parent?: string;
   label?: string;
+}
+/**
+ * Version 2. The resource's dependencies are done: from here it only waits for a free slot. With `resource.discovered`
+ * (asked for) and `call.started` (got a slot) this splits waiting into waiting for dependencies and waiting for a slot.
+ */
+export interface ResourceReady extends Base {
+  event: "resource.ready";
+  id: string;
+}
+/** Version 2. Describes the run: its name, where it came from and the concurrency limit it ran with. */
+export interface RunInfo extends Base {
+  event: "run.info";
+  name?: string;
+  source?: RunSource;
+  concurrency?: number;
 }
 export interface CallSucceeded extends Base {
   event: "call.succeeded";
@@ -71,7 +95,9 @@ export type GraphEvent =
   | CallRetried
   | ResourceDiscovered
   | EdgeAdded
-  | StateChanged;
+  | StateChanged
+  | ResourceReady
+  | RunInfo;
 
 export type EventName = GraphEvent["event"];
 export const EVENT_NAMES: readonly EventName[] = [
@@ -82,7 +108,11 @@ export const EVENT_NAMES: readonly EventName[] = [
   "resource.discovered",
   "edge.added",
   "resource.state",
+  "resource.ready",
+  "run.info",
 ];
+
+const MAX_BATCH = 1000;
 
 export type ParseResult = { ok: true; event: GraphEvent } | { ok: false; error: string };
 
@@ -113,7 +143,8 @@ function timestamp(value: unknown, now: () => number): number | Error {
 export function parseEvent(input: unknown, now: () => number = Date.now): ParseResult {
   if (!input || typeof input !== "object" || Array.isArray(input)) return { ok: false, error: "an event must be an object" };
   const o = input as Record<string, unknown>;
-  if (o.v !== undefined && o.v !== EVENT_FORMAT_VERSION) return { ok: false, error: `unsupported format version ${String(o.v)}` };
+  if (o.v !== undefined && !EVENT_FORMAT_VERSIONS.includes(o.v as number))
+    return { ok: false, error: `unsupported format version ${String(o.v)}` };
   const name = o.event;
   if (typeof name !== "string" || !(EVENT_NAMES as readonly string[]).includes(name))
     return { ok: false, error: `"event" must be one of ${EVENT_NAMES.join(", ")}` };
@@ -158,7 +189,11 @@ export function parseEvent(input: unknown, now: () => number = Date.now): ParseR
         need("to");
         break;
       case "resource.state":
+      case "resource.ready":
         need("id");
+        break;
+      case "run.info":
+        need("name", false);
         break;
     }
   } catch (error) {
@@ -185,5 +220,31 @@ export function parseEvent(input: unknown, now: () => number = Date.now): ParseR
     event.state = o.state;
   }
   if (name === "resource.discovered" && fields.parent === fields.id) return { ok: false, error: "a resource cannot be its own parent" };
+  if (name === "call.started" && o.resources !== undefined) {
+    if (!Array.isArray(o.resources) || o.resources.length === 0 || o.resources.length > MAX_BATCH)
+      return { ok: false, error: `"resources" must be a list of 1 to ${MAX_BATCH} ids` };
+    const ids: string[] = [];
+    for (const value of o.resources) {
+      const id = typeof value === "number" && Number.isFinite(value) ? String(value) : value;
+      if (typeof id !== "string" || id.length === 0 || id.length > MAX_TEXT)
+        return { ok: false, error: `"resources" must hold non-empty strings` };
+      if (!ids.includes(id)) ids.push(id);
+    }
+    event.resources = ids;
+    if (fields.resource === undefined) event.resource = ids[0];
+    else if (!ids.includes(fields.resource)) ids.unshift(fields.resource);
+  }
+  if (name === "run.info") {
+    if (o.source !== undefined) {
+      if (!(RUN_SOURCES as readonly unknown[]).includes(o.source))
+        return { ok: false, error: `"source" must be one of ${RUN_SOURCES.join(", ")}` };
+      event.source = o.source;
+    }
+    if (o.concurrency !== undefined) {
+      if (typeof o.concurrency !== "number" || !Number.isInteger(o.concurrency) || o.concurrency < 1)
+        return { ok: false, error: `"concurrency" must be a whole number of at least 1` };
+      event.concurrency = o.concurrency;
+    }
+  }
   return { ok: true, event: event as unknown as GraphEvent };
 }

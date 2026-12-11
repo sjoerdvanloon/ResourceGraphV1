@@ -26,9 +26,13 @@ concurrent calls. The prototype repository is unchanged; no code was copied over
 
 ## Ways in
 
-- **Simulate**: three built-in scenarios (cloud deployment, web crawler, package resolver) with knobs for speed,
-  concurrency, latency, failure rate, retries, fan-out and the maximum number of nodes (up to 20,000). The same seed and
-  knobs give the same run. "Run at once" skips the waiting.
+- **Simulate**: four built-in scenarios with knobs for speed, concurrency, failure rate and retries. **Case
+  management** is a creation script: users, groups and teams, memberships (a user in a group or team), permissions (a
+  group, team or user gets a role on a case type) and cases (with a subject, a reporter and a handler). Each resource
+  waits until what it needs is created; latency is set per kind with jitter, and users, memberships, permissions and
+  cases can be created in batches. The discovery scenarios (cloud deployment, web crawler, package resolver) add
+  latency, fan-out and the maximum number of nodes (up to 20,000). The same seed and knobs give the same run. "Run at
+  once" skips the waiting.
 - **Replay**: paste or upload an NDJSON log, or load the sample (`public/examples/sample.ndjson`), then play it at
   ×0.25 to ×100, pause, and scrub back and forth on the timeline. "Replay the current graph" replays whatever was just
   built; "Download log" saves it.
@@ -39,15 +43,18 @@ concurrent calls. The prototype repository is unchanged; no code was copied over
   `simulate`, `stats`, `log`, `clear`; `resourceGraph.help()` lists them). Examples at
   [/console-examples.html](public/console-examples.html).
 
-## Event format, version 1
+## Event format, version 2
 
 One JSON object per event. `event` says what happened; `ts` is milliseconds (a Unix epoch time or any clock that only
-moves forward; an ISO date string is accepted too, and a missing `ts` means "now"). `v: 1` is optional. Ids are strings
-(numbers are turned into strings). Unknown fields are ignored.
+moves forward; an ISO date string is accepted too, and a missing `ts` means "now"). `v` (1 or 2) is optional; writers
+write `"v":2`. Ids are strings (numbers are turned into strings). Unknown fields are ignored. Version 2 adds the rows
+marked **v2**; a version-1 log is a valid version-2 log without them.
 
 | `event` | Fields | Meaning |
 | --- | --- | --- |
-| `call.started` | `call`, `resource`?, `parent`?, `label`? | A call started. `resource` is what it resolves; `parent` is the resource whose work started it |
+| `call.started` | `call`, `resource`?, `resources`? (**v2**), `parent`?, `label`? | A call started (it got a slot). `resource` is what it resolves; a batch call lists every resource it creates in `resources`; `parent` is the resource whose work started it |
+| `resource.ready` (**v2**) | `id` | The resource's dependencies are done; from now on it only waits for a slot |
+| `run.info` (**v2**) | `name`?, `source`? (`simulated`, `replayed`, `live`, `recorded`), `concurrency`? | Describes the run; `concurrency` is the limit it ran with, used when the timing views reschedule it |
 | `call.succeeded` | `call` | The call finished well |
 | `call.failed` | `call`, `error`? | The call gave up |
 | `call.retried` | `call`, `attempt`? (≥ 2), `error`? | The current attempt failed and a new one starts now |
@@ -56,13 +63,20 @@ moves forward; an ISO date string is accepted too, and a missing `ts` means "now
 | `resource.state` | `id`, `state` (`pending`, `in_progress`, `done`, `failed`) | Sets the state directly; from then on calls no longer change it |
 
 ```
-{"v":1,"event":"resource.discovered","ts":1765443600000,"id":"api","type":"API"}
-{"v":1,"event":"call.started","ts":1765443600005,"call":"c1","resource":"api","label":"GET /api"}
-{"v":1,"event":"call.retried","ts":1765443600300,"call":"c1","attempt":2,"error":"timeout"}
-{"v":1,"event":"call.succeeded","ts":1765443600650,"call":"c1"}
-{"v":1,"event":"resource.discovered","ts":1765443600650,"id":"orders","type":"Endpoint","parent":"api","via":"c1"}
-{"v":1,"event":"edge.added","ts":1765443600651,"from":"orders","to":"db","kind":"depends"}
+{"v":2,"event":"run.info","ts":1765443600000,"name":"seed 12 Dec","source":"recorded","concurrency":4}
+{"v":2,"event":"resource.discovered","ts":1765443600000,"id":"api","type":"API"}
+{"v":2,"event":"resource.ready","ts":1765443600000,"id":"api"}
+{"v":2,"event":"call.started","ts":1765443600005,"call":"c1","resource":"api","label":"GET /api"}
+{"v":2,"event":"call.retried","ts":1765443600300,"call":"c1","attempt":2,"error":"timeout"}
+{"v":2,"event":"call.succeeded","ts":1765443600650,"call":"c1"}
+{"v":2,"event":"resource.discovered","ts":1765443600650,"id":"orders","type":"Endpoint","parent":"api","via":"c1"}
+{"v":2,"event":"edge.added","ts":1765443600651,"from":"orders","to":"db","kind":"depends"}
 ```
+
+**Timing.** `resource.discovered` is when a resource was asked for, `resource.ready` when what it needs was done,
+`call.started` when it got a slot, and `call.succeeded` / `call.failed` when it finished. So a creation waits for its
+dependencies (discovered → ready), then for a free slot (ready → started), then runs (started → finished). Without
+`resource.ready` (version 1) the timing views take the moment its last dependency finished.
 
 How state is derived: a discovered resource is pending; it is in progress while one of its calls runs; when none runs
 any more it is failed if one of its calls failed, else done. A call or edge that names an unknown resource creates it

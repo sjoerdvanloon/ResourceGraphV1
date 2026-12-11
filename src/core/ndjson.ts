@@ -1,5 +1,5 @@
 // Reading and writing logs: NDJSON (one event per line), and the messages of a live stream.
-import { parseEvent, type GraphEvent } from "./events.ts";
+import { EVENT_FORMAT_VERSION, parseEvent, type GraphEvent } from "./events.ts";
 
 export interface LineError {
   line: number;
@@ -61,9 +61,9 @@ export function sortByTime(events: GraphEvent[]): GraphEvent[] {
     .map((x) => x.event);
 }
 
-/** One event per line, with `v: 1` first so a reader knows the format. */
+/** One event per line, with `v: 2` first so a reader knows the format. */
 export function toNdjson(events: readonly GraphEvent[]): string {
-  return events.map((event) => JSON.stringify({ v: 1, ...event })).join("\n") + (events.length ? "\n" : "");
+  return events.map((event) => JSON.stringify({ v: EVENT_FORMAT_VERSION, ...event })).join("\n") + (events.length ? "\n" : "");
 }
 
 /**

@@ -1,6 +1,6 @@
 // The graph store: folds events into resources, calls and edges, and keeps the counters up to date as it goes.
 // Pure TypeScript, no DOM. The view drains `takeChanges()` once per frame and only touches what changed.
-import type { EdgeKind, GraphEvent, ResourceState } from "./events.ts";
+import type { EdgeKind, GraphEvent, ResourceState, RunSource } from "./events.ts";
 import { IncrementalLayout, type Point } from "./layout.ts";
 
 export interface Attempt {
@@ -13,7 +13,10 @@ export type CallStatus = "running" | "succeeded" | "failed";
 
 export interface CallRecord {
   id: string;
+  /** The first (usually the only) resource the call creates. */
   resource?: string;
+  /** Every resource the call creates; more than one for a batch call. */
+  resources: string[];
   parent?: string;
   label?: string;
   status: CallStatus;
@@ -43,6 +46,8 @@ export interface ResourceRecord {
   dependedBy: string[];
   firstStart?: number;
   lastEnd?: number;
+  /** When its dependencies were done (a version-2 `resource.ready` event). */
+  readyAt?: number;
   x: number;
   y: number;
 }
@@ -86,12 +91,20 @@ export interface Chain {
 
 export const UNKNOWN_TYPE = "unknown";
 
+/** What `run.info` events said about the run; later events win. */
+export interface RunInfoState {
+  name?: string;
+  source?: RunSource;
+  concurrency?: number;
+}
+
 export class GraphStore {
   readonly resources = new Map<string, ResourceRecord>();
   readonly calls = new Map<string, CallRecord>();
   readonly edges = new Map<string, EdgeRecord>();
   /** Every applied event in order, for export and for replaying the run later. */
   readonly log: GraphEvent[] = [];
+  info: RunInfoState = {};
   #layout = new IncrementalLayout();
   #stats: Stats = emptyStats();
   #completions: number[] = [];
@@ -110,6 +123,7 @@ export class GraphStore {
     this.calls.clear();
     this.edges.clear();
     this.log.length = 0;
+    this.info = {};
     this.#layout.reset();
     this.#stats = emptyStats();
     this.#completions = [];
@@ -169,14 +183,30 @@ export class GraphStore {
         this.#setState(r, event.state);
         break;
       }
+      case "resource.ready": {
+        const r = this.#ensure(event.id, event.ts);
+        if (r.readyAt === undefined) r.readyAt = event.ts;
+        else s.ignored++;
+        break;
+      }
+      case "run.info": {
+        this.info = {
+          name: event.name ?? this.info.name,
+          source: event.source ?? this.info.source,
+          concurrency: event.concurrency ?? this.info.concurrency,
+        };
+        break;
+      }
       case "call.started": {
         if (this.calls.has(event.call)) {
           s.ignored++;
           break;
         }
+        const resources = event.resources ?? (event.resource ? [event.resource] : []);
         const call: CallRecord = {
           id: event.call,
-          resource: event.resource,
+          resource: resources[0],
+          resources,
           parent: event.parent,
           label: event.label,
           status: "running",
@@ -188,9 +218,9 @@ export class GraphStore {
         s.inFlight++;
         s.peakInFlight = Math.max(s.peakInFlight, s.inFlight);
         if (event.parent) this.#ensure(event.parent, event.ts);
-        if (event.resource) {
-          const existed = this.resources.has(event.resource);
-          const r = this.#ensure(event.resource, event.ts, event.parent);
+        for (const id of resources) {
+          const existed = this.resources.has(id);
+          const r = this.#ensure(id, event.ts, event.parent);
           if (!existed && event.parent) this.#edge(event.parent, r.id, "child");
           r.calls.push(call.id);
           r.firstStart = r.firstStart === undefined ? event.ts : Math.min(r.firstStart, event.ts);
@@ -210,7 +240,7 @@ export class GraphStore {
         last.error = event.error ?? last.error ?? "failed";
         call.attempts.push({ start: event.ts });
         s.retries++;
-        if (call.resource) this.#changed.add(call.resource);
+        for (const id of call.resources) this.#changed.add(id);
         break;
       }
       case "call.succeeded":
@@ -233,8 +263,8 @@ export class GraphStore {
         if (ok) s.succeeded++;
         else s.failed++;
         this.#completions.push(event.ts);
-        if (call.resource) {
-          const r = this.resources.get(call.resource);
+        for (const id of call.resources) {
+          const r = this.resources.get(id);
           if (r) {
             r.lastEnd = r.lastEnd === undefined ? event.ts : Math.max(r.lastEnd, event.ts);
             if (!this.#latestEnd || event.ts >= this.#latestEnd.ts) this.#latestEnd = { id: r.id, ts: event.ts };

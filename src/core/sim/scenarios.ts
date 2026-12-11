@@ -1,6 +1,7 @@
 // The built-in scenarios. Each turns the same knobs (fan-out, max nodes, ...) into a different shape of graph.
 import { pick, poisson, type Rng } from "../rng.ts";
 import type { Scenario, ScenarioContext, SimResource, Spawn } from "./engine.ts";
+import { caseManagement } from "./case-management.ts";
 
 const count = (rng: Rng, mean: number, min = 0) => Math.max(min, poisson(rng, mean));
 
@@ -135,7 +136,7 @@ export const packageResolver: Scenario = {
   callLabel: (r) => (r.type === "Workspace" ? "read package.json" : `GET registry/${r.id.slice(4)}`),
 };
 
-export const SCENARIOS: readonly Scenario[] = [cloudDeployment, webCrawler, packageResolver];
+export const SCENARIOS: readonly Scenario[] = [caseManagement, cloudDeployment, webCrawler, packageResolver];
 
 /** The newest resource of `type` in resource group `rg`. */
 function findIn(ctx: ScenarioContext, rg: string, type: string): string | undefined {

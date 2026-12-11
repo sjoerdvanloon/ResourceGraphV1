@@ -143,6 +143,24 @@ code {
   font-weight: 600;
 }
 
+.knob {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.scenario-params details {
+  border-top: 1px solid var(--sj-line);
+  padding: 6px 0 2px;
+}
+
+.scenario-params summary {
+  cursor: pointer;
+  font-size: 0.88rem;
+  font-weight: 600;
+  padding-bottom: 4px;
+}
+
 .field {
   display: flex;
   flex-direction: column;

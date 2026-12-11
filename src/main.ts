@@ -7,7 +7,7 @@ import { createApi, HELP } from "./core/api.ts";
 import { RESOURCE_STATES, type GraphEvent, type ResourceState } from "./core/events.ts";
 import { parseNdjson, sortByTime, toNdjson, type LineError } from "./core/ndjson.ts";
 import { Replay, SPEEDS, type Step } from "./core/replay.ts";
-import { DEFAULT_SETTINGS, Simulation, type SimSettings } from "./core/sim/engine.ts";
+import { DEFAULT_SETTINGS, Simulation, type Scenario, type ScenarioParam, type SimSettings } from "./core/sim/engine.ts";
 import { SCENARIOS } from "./core/sim/scenarios.ts";
 import { GraphStore, type ResourceRecord } from "./core/store.ts";
 import { renderDetails } from "./ui/details.ts";
@@ -363,18 +363,19 @@ const KNOBS: Knob[] = [
   { key: "maxNodes", label: "Max nodes", min: 50, max: 20000, step: 50, live: false, show: (v) => number(v) },
 ];
 
-const knobRanges = new Map<KnobKey, { range: SjRange; output: HTMLOutputElement; knob: Knob }>();
+const knobRanges = new Map<KnobKey, { range: SjRange; output: HTMLOutputElement; knob: Knob; box: HTMLElement }>();
 const knobBox = byId("knobs");
 for (const knob of KNOBS) {
   const output = el("output");
   const range = el("sj-range") as SjRange;
   const label = el("div", { class: "knob-label" }, el("span", { text: knob.label + (knob.live ? "" : " (on Start)") }), output);
-  knobBox.append(label, range);
+  const box = el("div", { class: "knob" }, label, range);
+  knobBox.append(box);
   range.label = knob.label;
   range.min = knob.min;
   range.max = knob.max;
   range.step = knob.step;
-  knobRanges.set(knob.key, { range, output, knob });
+  knobRanges.set(knob.key, { range, output, knob, box });
   range.addEventListener("value-input", (event) => onKnob(knob, (event as CustomEvent<{ value: number }>).detail.value));
   range.addEventListener("value-change", (event) => onKnob(knob, event.detail.value));
 }
@@ -441,13 +442,73 @@ function chooseScenario(id: string): void {
   scenarioToggle.value = [id];
   byId("scenario-description").textContent = scenario.description;
   showSettings({ ...DEFAULT_SETTINGS, ...scenario.defaults, seed: readSettings().seed || 1 });
+  for (const [key, entry] of knobRanges) entry.box.hidden = key !== "speed" && !!scenario.knobs && !scenario.knobs.includes(key);
+  renderParams(scenario);
+}
+
+/** The scenario's own knobs, remembered per scenario while the page is open. */
+const paramValues = new Map<string, number>();
+const paramRanges = new Map<string, { range: SjRange; output: HTMLOutputElement }>();
+const PARAM_GROUPS: [ScenarioParam["group"], string][] = [
+  ["counts", "How many"],
+  ["latency", "Latency per kind"],
+  ["batch", "Batch calls"],
+  ["other", "More"],
+];
+
+function renderParams(scenario: Scenario): void {
+  const box = byId("scenario-params");
+  box.replaceChildren();
+  paramRanges.clear();
+  const params = scenario.params ?? [];
+  for (const [group, title] of PARAM_GROUPS) {
+    const list = params.filter((p) => p.group === group);
+    if (!list.length) continue;
+    const details = el("details", {}, el("summary", { text: `${title} (on Start)` }));
+    details.open = group === "counts";
+    box.append(details);
+    for (const p of list) {
+      const output = el("output");
+      const range = el("sj-range") as SjRange;
+      details.append(el("div", { class: "knob" }, el("div", { class: "knob-label" }, el("span", { text: p.label }), output), range));
+      range.label = p.label;
+      range.min = p.min;
+      range.max = p.max;
+      range.step = p.step;
+      const show = (value: number) => {
+        range.value = value;
+        output.textContent = number(range.value);
+        range.valueText = output.textContent;
+        paramValues.set(`${scenario.id}.${p.key}`, range.value);
+      };
+      show(paramValues.get(`${scenario.id}.${p.key}`) ?? p.value);
+      range.addEventListener("value-input", (event) => show((event as CustomEvent<{ value: number }>).detail.value));
+      range.addEventListener("value-change", (event) => show(event.detail.value));
+      paramRanges.set(p.key, { range, output });
+    }
+  }
+}
+
+function readParams(): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const [key, { range }] of paramRanges) out[key] = range.value;
+  return out;
+}
+
+function setParam(key: string, value: number): void {
+  const entry = paramRanges.get(key);
+  if (!entry) return;
+  entry.range.value = value;
+  entry.output.textContent = number(entry.range.value);
+  entry.range.valueText = entry.output.textContent;
+  paramValues.set(`${scenarioId}.${key}`, entry.range.value);
 }
 
 function startSimulation(overrides: Partial<SimSettings> = {}): void {
   const scenario = SCENARIOS.find((s) => s.id === scenarioId) ?? SCENARIOS[0];
   setReplayPlaying(false);
   clearAll();
-  sim = new Simulation(scenario, { ...readSettings(), ...overrides }, Date.now());
+  sim = new Simulation(scenario, { ...readSettings(), ...overrides }, Date.now(), readParams());
   showSettings(sim.settings);
   simClock = 0;
   simRunning = true;
@@ -476,7 +537,7 @@ function updateSimStatus(): void {
     return;
   }
   const state = sim.done ? "Finished" : simRunning ? "Running" : "Paused";
-  status.textContent = `${state} · ${sim.scenario.name} · ${duration(sim.now)} simulated · ${number(sim.inFlight)} in flight · ${number(sim.queued)} queued`;
+  status.textContent = `${state} · ${sim.scenario.name} · ${duration(sim.now)} simulated · ${number(sim.inFlight)} in flight · ${number(sim.queued)} queued${sim.waiting ? ` · ${number(sim.waiting)} waiting for dependencies` : ""}`;
 }
 
 byId("sim-start").addEventListener("click", () => startSimulation());
@@ -627,8 +688,11 @@ const api = createApi({
     chooseScenario(name);
     showTab("simulate");
     const overrides: Partial<SimSettings> = {};
-    for (const [key, value] of Object.entries(settings))
-      if (key in DEFAULT_SETTINGS && typeof value === "number") overrides[key as keyof SimSettings] = value;
+    for (const [key, value] of Object.entries(settings)) {
+      if (typeof value !== "number") continue;
+      if (key in DEFAULT_SETTINGS) overrides[key as keyof SimSettings] = value;
+      else setParam(key, value);
+    }
     startSimulation(overrides);
     return true;
   },

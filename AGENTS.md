@@ -24,7 +24,8 @@ In the browser console: `resourceGraph.help()`; `window.resourceGraphDebug` hold
 The rules and the drawing are separate: `src/core/` is pure TypeScript without the DOM and is tested on Node.
 Shared modules and practices: see [ArchitectureV1](https://github.com/sjoerdvanloon/ArchitectureV1).
 
-- `src/core/events.ts` — the event format, version 1 (documented in README.md), and `parseEvent` for untrusted input.
+- `src/core/events.ts` — the event format, version 2 (documented in README.md; version 1 is still read), and
+  `parseEvent` for untrusted input.
 - `src/core/store.ts` — `GraphStore`: folds events into resources, calls (with attempts) and edges; keeps the counters
   (by state, by type, in flight, peak, retries), throughput over a window, the critical and the longest chain, and
   `takeChanges()` so the view only touches what changed. Keeps every event in `log` for download and replay.
@@ -33,7 +34,9 @@ Shared modules and practices: see [ArchitectureV1](https://github.com/sjoerdvanl
 - `src/core/replay.ts` — playback on the log's own clock: speed, seek, rewind; going back means rebuilding.
 - `src/core/ndjson.ts` — NDJSON and live-message parsing (bad lines reported by number) and `toNdjson`.
 - `src/core/sim/` — `engine.ts` is a discrete-event simulation (queue, concurrency limit, latency, failure, retries with
-  backoff) that emits ordinary events; `scenarios.ts` has the cloud deployment, web crawler and package resolver.
+  backoff, waiting for dependencies, batch calls) that emits ordinary events; `case-management.ts` is the creation
+  script (users, groups, teams, memberships, permissions, case types, cases); `scenarios.ts` has the discovery
+  scenarios (cloud deployment, web crawler, package resolver).
 - `src/core/api.ts` — `window.resourceGraph` and the prototype's `window.ResourceManager` names, as pure functions.
 - `src/ui/graph-view.ts` — sigma.js 4 on graphology. A fixed custom bounding box (doubled when outgrown, with the camera
   corrected) keeps the picture from rescaling; "Follow" refits the camera as the graph grows and turns off when the
@@ -45,7 +48,7 @@ Shared modules and practices: see [ArchitectureV1](https://github.com/sjoerdvanl
 
 - Logic goes in `src/core/` with a test in `tests/`; `src/core/` must not touch the DOM or import sigma.
 - A change to the event format updates `src/core/events.ts`, the README's table and `public/console-examples.html`
-  together. A breaking change is version 2: `parseEvent` keeps reading version 1.
+  together. A breaking change is a new version: `parseEvent` keeps reading versions 1 and 2.
 - Text from logs and streams is untrusted: only `textContent`, never `innerHTML`.
 - Controls are SjoerdUi elements (`@sjoerdvanloon/ui` 0.19.0, vendored in `vendor/` with its receipt and the
   distribution test `tests/vendor.test.ts`); plain buttons and fields use SjoerdUi's `--sj-*` tokens. To upgrade, copy

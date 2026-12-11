@@ -20,7 +20,7 @@
     <p>
       <a href="/">Resource Graph</a> puts <code>resourceGraph</code> on the page. Open the browser's developer console (F12,
       then the Console tab) on the Resource Graph page and paste these. Every call becomes an event in the
-      <a href="https://github.com/sjoerdvanloon/ResourceGraphV1#event-format-version-1">event format, version 1</a>; the
+      <a href="https://github.com/sjoerdvanloon/ResourceGraphV1#event-format-version-2">event format, version 2</a>; the
       graph updates on the next frame. <code>resourceGraph.help()</code> prints a short summary.
     </p>
     <p class="note">This page is the successor of <code>console-examples.html</code> in the prototype (resource_state_vis). The old
@@ -62,6 +62,7 @@ crawl("root", 4);</code></pre>
     <pre><code>resourceGraph.simulate("crawler", { maxNodes: 5000, concurrency: 64, latencyMs: 200, failureRate: 0.05 });
 resourceGraph.stop();          // pause it
 resourceGraph.simulate("packages");
+resourceGraph.simulate("cases", { users: 200, groups: 12, teams: 6, caseTypes: 10, casesPerType: 20, "batch.Membership": 10 });
 resourceGraph.simulate("cloud", { fanOut: 8, seed: 7 });</code></pre>
 
     <h2>5. Look at what is there</h2>
