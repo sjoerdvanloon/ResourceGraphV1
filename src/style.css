@@ -1928,3 +1928,269 @@ button.instance-row:hover {
     grid-template-columns: 7rem minmax(0, 1fr) 3.2rem;
   }
 }
+
+/* Insights */
+
+.linklike {
+  background: none;
+  border: 0;
+  padding: 0;
+  min-height: 0;
+  color: var(--sj-ink);
+  text-decoration: underline;
+  font: inherit;
+  cursor: pointer;
+}
+
+.linklike:focus-visible {
+  outline: 2px solid var(--sj-focus);
+  outline-offset: 2px;
+}
+
+.page-insights {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.ins-top {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  align-items: flex-start;
+}
+
+.ins-chart {
+  flex: 999 1 560px;
+  min-width: 0;
+  max-height: none;
+}
+
+.ins-flaky {
+  flex: 1 1 340px;
+  min-width: 0;
+  max-height: none;
+}
+
+.ins-chart-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 4px 12px;
+}
+
+.ins-chart-head h3,
+.ins-flaky h3,
+.ins-suggestions h3 {
+  margin: 0 0 8px;
+}
+
+.ins-bars {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 176px;
+  padding-top: 36px;
+  border-bottom: 1px solid var(--sj-line, var(--sj-border));
+}
+
+.ins-bar {
+  position: relative;
+  flex: 1 1 0;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  cursor: default;
+}
+
+.ins-bar-fill {
+  display: block;
+  width: 100%;
+  max-width: 30px;
+  height: var(--h);
+  border-radius: 4px 4px 0 0;
+  background: color-mix(in srgb, var(--rg-done) 70%, var(--sj-surface));
+}
+
+.ins-bar.now .ins-bar-fill,
+.ins-bar:hover .ins-bar-fill,
+.ins-bar:focus-visible .ins-bar-fill {
+  background: var(--rg-done);
+}
+
+.ins-bar:focus-visible {
+  outline: 2px solid var(--sj-focus);
+  outline-offset: 1px;
+}
+
+.ins-mark {
+  position: absolute;
+  top: -18px;
+  font-size: 11px;
+  white-space: nowrap;
+  color: var(--sj-warning-ink, var(--sj-ink));
+  pointer-events: none;
+}
+
+.ins-mark.alt {
+  top: -34px;
+}
+
+.ins-mark::before {
+  content: "▾ ";
+}
+
+.ins-axis {
+  display: flex;
+  justify-content: space-between;
+  font-size: 12px;
+  margin-top: 4px;
+}
+
+.ins-readout {
+  margin: 6px 0;
+  min-height: 1.4em;
+}
+
+.ins-flaky-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+  min-height: 0;
+  border: 0;
+  border-top: 1px solid var(--sj-border);
+  border-radius: 0;
+  background: none;
+  color: var(--sj-ink);
+  font: inherit;
+  text-align: left;
+  padding: 8px 0;
+  cursor: pointer;
+}
+
+.ins-flaky-row .hint {
+  display: block;
+  margin: 2px 0 0;
+  font-size: 0.8rem;
+}
+
+.ins-flaky-row:focus-visible {
+  outline: 2px solid var(--sj-focus);
+  outline-offset: 2px;
+}
+
+.ins-flaky-row:hover strong {
+  text-decoration: underline;
+}
+
+.ins-suggestions {
+  max-height: none;
+}
+
+.ins-pair {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  align-items: flex-start;
+}
+
+.ins-list {
+  flex: 1 1 480px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ins-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  text-align: left;
+  padding: 10px 12px;
+  border: 1px solid var(--sj-border);
+  border-radius: var(--sj-control-radius, 8px);
+  background: var(--sj-surface);
+  color: var(--sj-ink);
+  font: inherit;
+  cursor: pointer;
+}
+
+.ins-item[aria-pressed="true"] {
+  background: var(--sj-selected-surface);
+  color: var(--sj-selected-ink, var(--sj-ink));
+  border-color: var(--sj-ink);
+}
+
+.ins-item-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.ins-item-main .hint {
+  font-size: 0.8rem;
+}
+
+.ins-effort {
+  white-space: nowrap;
+  font-size: 0.8rem;
+}
+
+.ins-save {
+  font-weight: 600;
+  white-space: nowrap;
+  min-width: 4.5rem;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.ins-detail {
+  flex: 1 1 340px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 14px;
+  border-radius: var(--sj-card-radius, 8px);
+  background: var(--sj-muted-surface, var(--sj-surface));
+}
+
+.ins-detail p,
+.ins-detail h4 {
+  margin: 0;
+}
+
+.ins-detail h4 {
+  font-size: 1.05rem;
+}
+
+.ins-detail button {
+  align-self: flex-start;
+}
+
+@media (max-width: 760px) {
+  .ins-mark {
+    display: none;
+  }
+  .ins-item {
+    flex-wrap: wrap;
+  }
+  .ins-item-main {
+    flex-basis: 100%;
+  }
+  .ins-save {
+    min-width: 0;
+  }
+}
