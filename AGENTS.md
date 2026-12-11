@@ -13,8 +13,16 @@ untouched. Static site, no server, no accounts, no secrets.
 - Vocabulary in the UI (English): arrangement, blueprint, block, arrange run, wave, step, handle; reuse "Per test /
   Per suite / Per pipeline"; if it exists "reuse by name / skip / make new"; after the tests "keep / delete". Status is
   always a badge plus a word (Healthy, Flaky · 3 of 10, Slow, Failed, Not run yet; Reused, Created, Retried, Failed).
-- Pages (`src/ui/arrange/app.ts`, top `sj-tabs#page-tabs`, hash `#arrangements` / `#runs`): Arrangements
-  (`arrangements-page.ts`) and Arrange runs (the run tools in `index.html`'s `#page-runs`, driven by `main.ts`).
+- Pages (`src/ui/arrange/app.ts`, top `sj-tabs#page-tabs`, hash `#arrangements` / `#blueprint` / `#runs`):
+  Arrangements (`arrangements-page.ts`), Blueprint (`blueprint-page.ts`) and Arrange runs (the run tools in
+  `index.html`'s `#page-runs`, driven by `main.ts`).
+- Blueprint editing is `src/core/arrange/edit.ts` (pure): `treeRows` shows a block's own items under the node that uses
+  it; editing one of those changes the block (and notes the change in every arrangement that uses it); items the
+  arrangement adds under a block reference stay its own. The first change after a run raises the revision (an Insights
+  marker); later changes join that revision's note. `estimate.ts` gives the expected time: the newest run replayed with
+  the blueprint as it is now.
+- The simulated test environment for Arrange now is localStorage `resourcegraph.arrange.env` (pipeline number and the
+  shared items kept per suite and pipeline); New pipeline empties it.
 - Arrangements and blocks live behind `ArrangeStore` (`src/core/arrange/store.ts`; `MemoryArrangeStore`, and
   `IndexedDbArrangeStore` in `src/ui/arrange-store-idb.ts`, database `resourcegraph-arrange`), which starts with the
   examples. A PostgreSQL-backed store would implement the same interface.

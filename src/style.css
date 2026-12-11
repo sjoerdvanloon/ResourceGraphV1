@@ -1451,3 +1451,274 @@ button.instance-row:hover {
     padding: 10px 8px;
   }
 }
+
+/* Blueprint */
+
+.arr-name {
+  font-weight: 700;
+  font-size: 0.9rem;
+  text-align: left;
+  min-height: 0;
+}
+
+.bp-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+
+.bp-title {
+  flex: 1 1 26rem;
+  min-width: 0;
+}
+
+.bp-title p {
+  margin: 4px 0 0;
+}
+
+.bp-name {
+  font: inherit;
+  font-size: 1.2rem;
+  font-weight: 700;
+  width: 100%;
+  max-width: 36rem;
+  background: transparent;
+  color: var(--sj-ink);
+  border: 1px solid transparent;
+  border-radius: var(--sj-control-radius, 6px);
+  padding: 2px 6px;
+}
+
+.bp-name:hover,
+.bp-name:focus {
+  border-color: var(--sj-border);
+}
+
+.bp-meta input {
+  font: inherit;
+  width: 9rem;
+  background: var(--sj-surface);
+  color: var(--sj-ink);
+  border: 1px solid var(--sj-border);
+  border-radius: 4px;
+  padding: 1px 4px;
+}
+
+.bp-meta input[type="number"] {
+  width: 4.5rem;
+}
+
+.bp-actions,
+.bp-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.bp-toolbar {
+  margin-bottom: 8px;
+}
+
+.bp-toolbar select {
+  max-width: 14rem;
+}
+
+.bp-errors:empty {
+  display: none;
+}
+
+.bp-errors {
+  padding: 8px 12px;
+  border-radius: var(--sj-control-radius, 6px);
+  background: var(--sj-bad-surface, rgba(208, 97, 75, 0.15));
+  color: var(--sj-bad-ink, var(--sj-ink));
+}
+
+.bp-errors ul {
+  margin: 4px 0 0;
+  padding-left: 1.2rem;
+}
+
+.bp-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(300px, 400px);
+  gap: 12px;
+  align-items: start;
+}
+
+.bp-tree,
+.bp-props {
+  max-height: none;
+}
+
+.bp-tree-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.bp-row {
+  display: grid;
+  grid-template-columns: auto 1.6rem minmax(0, 1fr) auto 6.5rem 3.5rem;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 36px;
+  padding: 4px 6px;
+  background: none;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  color: var(--sj-ink);
+  font: inherit;
+  font-size: 0.9rem;
+  text-align: left;
+  cursor: pointer;
+}
+
+.bp-row:hover {
+  background: color-mix(in srgb, var(--sj-ink) 6%, transparent);
+}
+
+.bp-row.selected {
+  border-color: var(--sj-accent);
+  background: var(--sj-selected-surface);
+}
+
+.bp-indent {
+  display: block;
+}
+
+.bp-dot {
+  justify-self: center;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--sj-muted);
+}
+
+.bp-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bp-count,
+.bp-time {
+  color: var(--sj-muted);
+  font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.bp-reuse {
+  font-size: 0.75rem;
+  text-align: center;
+  border-radius: 999px;
+  padding: 1px 6px;
+  border: 1px solid var(--sj-border);
+}
+
+.bp-reuse.reuse-suite {
+  border-color: var(--sj-info, #5b8fd6);
+}
+
+.bp-reuse.reuse-pipeline {
+  border-color: var(--sj-good, #4e9a6a);
+}
+
+.bp-props {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.bp-props h3 {
+  margin-top: 6px;
+}
+
+.bp-note {
+  margin: 0;
+  font-size: 0.85rem;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--sj-info-surface);
+  color: var(--sj-info-ink);
+}
+
+.bp-note.warn {
+  background: var(--sj-warning-surface, rgba(200, 150, 44, 0.15));
+  color: var(--sj-warning-ink, var(--sj-ink));
+}
+
+.bp-expected {
+  margin: 0;
+}
+
+.bp-pair {
+  display: grid;
+  grid-template-columns: 6rem minmax(0, 1fr);
+  gap: 10px;
+}
+
+.bp-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.bp-needs {
+  border: 1px solid var(--sj-border);
+  border-radius: 6px;
+  padding: 6px 10px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+
+.bp-needs legend {
+  font-size: 0.85rem;
+  color: var(--sj-muted);
+}
+
+.bp-needs .hint {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+.check {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.85rem;
+}
+
+.bp-code {
+  margin: 0;
+  padding: 10px;
+  border-radius: 6px;
+  background: var(--sj-page);
+  border: 1px solid var(--sj-border);
+  font-size: 0.8rem;
+  overflow-x: auto;
+}
+
+/* Arrange pages on narrow screens (after their base rules, so these win). */
+@media (max-width: 760px) {
+  .bp-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .bp-row {
+    grid-template-columns: auto 1.6rem minmax(0, 1fr) auto;
+  }
+  .bp-row .bp-reuse,
+  .bp-row .bp-time {
+    display: none;
+  }
+  .bp-pair {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
