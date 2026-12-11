@@ -17,8 +17,12 @@ health; the blocks; New arrangement; import and export as a `resourcegraph.arran
 editable tree: add, remove, indent, move, insert a block; the selected item's properties with the reuse chips and what
 they mean; the expected time from the last run's call times; "In a test" in TypeScript and C#; Arrange now against the
 simulated API, in a simulated test environment that keeps shared items per suite and pipeline until New pipeline) and
-**Arrange runs** (a saved run in the run tools below: steps, instances, hierarchy, large graph, waterfall, timing and
-runs). A first visit gets a simulated history of ten pipelines, so there is something to look at.
+**Arrange runs** (one run as waves of step cards with a state badge, Reused, Created, Retried or Failed; a timeline of
+waiting and creating per step; one plain sentence, or a simpler one in Simple mode; and "Handed to the tests": every
+handle with its final name and external id, and the tests with what each was given. Open an arrange request file to
+see its plan with the names it will get before anything runs, or a result file to see its run and handover. Details
+opens the run tools underneath: steps, instances, hierarchy, large graph, waterfall, timing and runs). A first visit
+gets a simulated history of ten pipelines, so there is something to look at.
 
 Underneath it is still the run tool it grew from: a graph of resources built live by many asynchronous calls, with live
 counters, a waterfall of every call, statistics per kind, and a ranking of where making calls faster would shorten the

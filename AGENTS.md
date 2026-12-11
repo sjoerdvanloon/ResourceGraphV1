@@ -14,8 +14,13 @@ untouched. Static site, no server, no accounts, no secrets.
   Per suite / Per pipeline"; if it exists "reuse by name / skip / make new"; after the tests "keep / delete". Status is
   always a badge plus a word (Healthy, Flaky · 3 of 10, Slow, Failed, Not run yet; Reused, Created, Retried, Failed).
 - Pages (`src/ui/arrange/app.ts`, top `sj-tabs#page-tabs`, hash `#arrangements` / `#blueprint` / `#runs`):
-  Arrangements (`arrangements-page.ts`), Blueprint (`blueprint-page.ts`) and Arrange runs (the run tools in
-  `index.html`'s `#page-runs`, driven by `main.ts`).
+  Arrangements (`arrangements-page.ts`), Blueprint (`blueprint-page.ts`) and Arrange runs (`run-page.ts` in
+  `#arrange-run`: waves of step cards, the timeline, the sentence, "Handed to the tests", opening request and result
+  files). Its model is `src/core/arrange/summary.ts` (`runView`, pure, from a run's events). The run tools
+  (`index.html`'s `#run-details`, driven by `main.ts`) are its Details: hidden until the dev-only Details button, never a
+  top-level tab. Simple mode (the global switch) shows the simple sentence and hides the timeline and Details.
+- A run from a request leaves `settings.pipeline` out (the request's pipeline is the caller's label), so it stays out of
+  the pipeline series. An opened result with events is saved as a run too (`source: "recorded"`).
 - Blueprint editing is `src/core/arrange/edit.ts` (pure): `treeRows` shows a block's own items under the node that uses
   it; editing one of those changes the block (and notes the change in every arrangement that uses it); items the
   arrangement adds under a block reference stay its own. The first change after a run raises the revision (an Insights
