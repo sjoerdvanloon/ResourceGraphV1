@@ -50,6 +50,14 @@ Shared modules and practices: see [ArchitectureV1](https://github.com/sjoerdvanl
 - `src/core/steps.ts` — the steps model: calls per step (collection + operation; logs without steps fall back to
   "create <kind>" in collection <kind>), split per attribute value when grouped by one, step edges from the instances'
   dependencies, waves, columns, and `stepImpacts` (each step 50% faster, rescheduled) and `stepTotals` for other runs.
+- `src/core/arrange/` — the Arrange model (see "Arrange" below). `blueprint.ts` has **no imports** (the runner for test
+  repos is built from it): the `resourcegraph.arrange` file format (version 1), `resolve` (blocks filled in, defaults,
+  the tree flattened, validation as sentences, waves), `expand` (items with names from patterns, matched to what they
+  belong to), `decide` (create, look up or skip, from reuse and if-exists), `buildHandles` and `codeSample`.
+  `simulate.ts` turns a blueprint into a scenario for the engine (one step per node: type and operation are the node
+  id, the label is the node's label; call attrs `node`, `wave`, `action`, `kind`), keeps the simulated environment per
+  pipeline and suite, reports believable tests (`test.ended`), and replays a recorded run exactly (`exact` scenarios:
+  no spread, no slow tail). `examples.ts` holds the case-management examples and the simulated history.
 - `src/core/api.ts` — `window.resourceGraph` and the prototype's `window.ResourceManager` names, as pure functions.
 - `src/ui/graph-view.ts` — sigma.js 4 on graphology. A fixed custom bounding box (doubled when outgrown, with the camera
   corrected) keeps the picture from rescaling; "Follow" refits the camera as the graph grows and turns off when the
