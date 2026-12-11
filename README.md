@@ -43,6 +43,16 @@ concurrent calls. The prototype repository is unchanged; no code was copied over
   `simulate`, `stats`, `log`, `clear`; `resourceGraph.help()` lists them). Examples at
   [/console-examples.html](public/console-examples.html).
 
+## Views
+
+- **Large graph**: every resource placed once near its parent (WebGL, smooth up to 20,000 nodes), for the shape of a
+  big run.
+- **Hierarchy**: the same resources in layers from left to right, one layer per kind in order of creation: users →
+  groups and teams → case types → cases. Kinds that only join two others (memberships, permissions) are drawn as
+  edges coloured by their state; click one for its details. Cases connect back to their reporter and handler. A tall
+  layer wraps into columns, labels show once the rows are far enough apart (zoom in for them on big runs), and any kind
+  can be collapsed into one node with a count. The layout is recomputed a few times a second while a run builds up.
+
 ## Event format, version 2
 
 One JSON object per event. `event` says what happened; `ts` is milliseconds (a Unix epoch time or any clock that only

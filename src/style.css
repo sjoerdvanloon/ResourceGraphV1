@@ -407,6 +407,21 @@ button.small {
   display: inline-block;
 }
 
+.line.link {
+  width: 16px;
+  height: 3px;
+  background: linear-gradient(90deg, var(--rg-pending), var(--rg-in_progress), var(--rg-done));
+  display: inline-block;
+}
+
+.hierarchy-tools {
+  min-width: 0;
+}
+
+.graph.pointing {
+  cursor: pointer;
+}
+
 .details dl {
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);
