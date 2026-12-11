@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="description" content="Resource Graph: test data, arranged before the tests run. Blueprints, arrange runs and insights for the Arrange step of automated tests." />
+    <meta name="description" content="Resource Graph receives a graph of test data from another system, arranges or destroys it in the background, and shows it happening live." />
     <title>Resource Graph</title>
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
   </head>
@@ -11,7 +11,7 @@
     <header class="top">
       <div class="brand">
         <h1>Resource Graph</h1>
-        <p class="tagline">Test data, arranged before the tests run</p>
+        <p class="tagline">Test data arranged and destroyed, live</p>
       </div>
       <div class="top-actions">
         <a class="link dev-only" href="/console-examples.html" target="_blank" rel="noopener">Console API</a>
@@ -22,17 +22,23 @@
 
     <nav class="page-nav" aria-label="Pages"><sj-tabs id="page-tabs"></sj-tabs></nav>
 
-    <section id="page-arrangements" class="page page-arrangements" role="tabpanel" aria-labelledby="page-tab-arrangements"></section>
+    <nav id="authoring-nav" class="page-nav authoring-nav" aria-label="Authoring" hidden>
+      <p class="hint">Later: writing blueprints here. Today a calling system sends the graph; these pages are an early look.</p>
+      <sj-tabs id="authoring-tabs"></sj-tabs>
+    </nav>
 
-    <section id="page-blueprint" class="page page-blueprint" role="tabpanel" aria-labelledby="page-tab-blueprint" hidden></section>
+    <section id="page-arrangements" class="page page-arrangements" role="tabpanel" aria-labelledby="authoring-tab-arrangements" hidden></section>
 
-    <section id="page-insights" class="page page-insights" role="tabpanel" aria-labelledby="page-tab-insights" hidden></section>
+    <section id="page-blueprint" class="page page-blueprint" role="tabpanel" aria-labelledby="authoring-tab-blueprint" hidden></section>
 
-    <section id="page-runs" class="page page-runs" role="tabpanel" aria-labelledby="page-tab-runs" hidden>
-    <div id="arrange-run" class="arrange-run"></div>
-    <div id="run-details" class="page run-details" aria-label="Details: the run tools" hidden>
+    <section id="page-insights" class="page page-insights" role="tabpanel" aria-labelledby="authoring-tab-insights" hidden></section>
+
+    <section id="page-runs" class="page page-runs" role="tabpanel" aria-labelledby="page-tab-runs">
+    <div id="runs-home" class="runs-home"></div>
+    <div id="run-view" class="page run-view" aria-label="One run, live" hidden>
+    <div id="run-head" class="run-head"></div>
     <section id="run-bar" class="run-bar" aria-label="The run you are looking at">
-      <div class="run-pickers">
+      <div class="run-pickers dev-only">
         <label class="field inline"><span>Run</span><select id="run-pick"></select></label>
         <label class="field inline dev-only"><span>Compare with</span><select id="compare-pick"></select></label>
       </div>
@@ -58,7 +64,7 @@
       <aside class="panel sources" aria-label="Sources">
         <sj-tabs id="source-tabs"></sj-tabs>
 
-        <section id="src-simulate" role="tabpanel" aria-labelledby="src-tab-simulate" tabindex="0" class="tab-panel">
+        <section id="src-simulate" role="tabpanel" aria-labelledby="src-tab-simulate" tabindex="0" class="tab-panel" hidden>
           <sj-toggle-group id="scenario"></sj-toggle-group>
           <p id="scenario-description" class="hint"></p>
           <div id="knobs" class="knobs"></div>
@@ -75,21 +81,7 @@
           <p id="sim-status" class="status" role="status"></p>
         </section>
 
-        <section id="src-replay" role="tabpanel" aria-labelledby="src-tab-replay" tabindex="0" class="tab-panel" hidden>
-          <label class="field">
-            <span>Paste an NDJSON log (one event per line)</span>
-            <textarea id="log-text" rows="6" spellcheck="false" placeholder='{"v":1,"event":"resource.discovered","ts":0,"id":"db","type":"Database"}'></textarea>
-          </label>
-          <div class="buttons">
-            <button id="log-load" class="primary" type="button">Load pasted log</button>
-            <label class="button file-button">Upload file<input id="log-file" type="file" accept=".ndjson,.jsonl,.json,.log,.txt,application/x-ndjson,application/json,text/plain" /></label>
-          </div>
-          <div class="buttons">
-            <button id="log-sample" type="button">Load the sample log</button>
-            <button id="log-current" type="button">Replay the current graph</button>
-          </div>
-          <p id="log-status" class="status" role="status"></p>
-          <ul id="log-errors" class="errors"></ul>
+        <section id="src-replay" role="tabpanel" aria-labelledby="src-tab-replay" tabindex="0" class="tab-panel">
           <div id="player" class="player" hidden>
             <sj-range id="scrubber"></sj-range>
             <p id="replay-time" class="status"></p>
@@ -99,6 +91,23 @@
             </div>
             <sj-toggle-group id="replay-speed"></sj-toggle-group>
           </div>
+          <p id="log-status" class="status" role="status"></p>
+          <ul id="log-errors" class="errors"></ul>
+          <details class="more-logs">
+            <summary>Another event log</summary>
+            <label class="field">
+              <span>Paste an NDJSON log (one event per line)</span>
+              <textarea id="log-text" rows="6" spellcheck="false" placeholder='{"v":1,"event":"resource.discovered","ts":0,"id":"db","type":"Database"}'></textarea>
+            </label>
+            <div class="buttons">
+              <button id="log-load" class="primary" type="button">Load pasted log</button>
+              <label class="button file-button">Upload file<input id="log-file" type="file" accept=".ndjson,.jsonl,.json,.log,.txt,application/x-ndjson,application/json,text/plain" /></label>
+            </div>
+            <div class="buttons">
+              <button id="log-sample" type="button">Load the sample log</button>
+              <button id="log-current" type="button">Replay the current graph</button>
+            </div>
+          </details>
         </section>
 
         <section id="src-live" role="tabpanel" aria-labelledby="src-tab-live" tabindex="0" class="tab-panel" hidden>
@@ -178,6 +187,8 @@
             <table id="kind-table" class="table"></table>
             <div class="buttons"><button id="show-path" type="button">Show the critical path on the graphs</button></div>
           </section>
+          <section id="handed-view" class="graph flow handed-view" aria-label="Handed over: final names and ids" hidden></section>
+          <section id="trend-view" class="graph flow trend-view" aria-label="Trend: arrange time per pipeline and flaky steps" hidden></section>
           <section id="runs" class="graph flow timing runs" aria-label="Saved runs" hidden>
             <p class="hint">Every run you simulate, replay, stream or import is saved here automatically, in this browser only (IndexedDB). Export a run to keep or share it as a file.</p>
             <div class="buttons">
@@ -190,7 +201,7 @@
             <table id="runs-table" class="table runs-table"></table>
             <div id="compare" class="compare"></div>
           </section>
-          <sj-empty id="graph-empty" heading="No resources yet">Start a simulation, load a log, connect to a stream or call <code>resourceGraph.emit()</code> in the console.</sj-empty>
+          <sj-empty id="graph-empty" heading="No resources yet">Waiting for events: send a request from the Runs list, connect to a stream, or call <code>resourceGraph.emit()</code> in the console.</sj-empty>
           <div class="graph-tools graph-only">
             <sj-switch id="follow" class="large-only" checked>Follow</sj-switch>
             <button id="fit" type="button">Fit</button>
@@ -220,7 +231,7 @@
     </section>
 
     <footer class="foot">
-      <span>Event format version 2 · no server, nothing leaves your browser</span>
+      <span>Event format version 2 · request contract version 2 · no server, nothing leaves your browser</span>
       <span id="version"></span>
     </footer>
     <script type="module" src="/src/main.ts"></script>

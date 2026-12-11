@@ -143,7 +143,7 @@ export function runView(events: readonly GraphEvent[], arrangement?: Arrangement
       s.items++;
       if (e.action === "created") s.created++;
       else if (e.action === "reused") s.reused++;
-      else s.failed++;
+      else if (e.action === "failed") s.failed++;
       handed.push({ key: e.key, node: e.node, handle: s.handle, name: e.name, externalId: e.externalId, action: e.action, via: e.via });
     } else if (e.event === "test.ended") tests.push({ test: e.test, got: e.got, result: e.result });
   }

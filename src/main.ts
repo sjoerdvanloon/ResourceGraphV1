@@ -23,7 +23,7 @@ import { renderBoard, renderDetails as renderStepDetails, renderInstances, resol
 import { Waterfall } from "./ui/waterfall.ts";
 import { buildTimeline, criticalPath, impact, kindStats, type PathStep, type Timeline } from "./core/timing.ts";
 import { LiveConnection } from "./ui/live.ts";
-import { ArrangeApp } from "./ui/arrange/app.ts";
+import { ArrangeApp, type NowRunning } from "./ui/arrange/app.ts";
 
 const style = document.createElement("style");
 style.textContent = themeStyles;
@@ -71,26 +71,31 @@ const hierarchy = new HierarchyView(hierarchyBox, store, readPalette(), { onSele
 
 // ---------------------------------------------------------------- views
 
-type ViewName = "steps" | "instances" | "hierarchy" | "large" | "waterfall" | "timing" | "runs";
-let activeView: ViewName = "steps";
+type ViewName = "steps" | "instances" | "hierarchy" | "large" | "waterfall" | "timing" | "runs" | "handed" | "trend";
+let activeView: ViewName = "large";
 const viewTabs = byId<SjTabs>("view-tabs");
 viewTabs.label = "View";
 viewTabs.idPrefix = "view";
+// The live graph first: it is what a run looks like while it happens.
 const VIEW_ITEMS: { value: ViewName; label: string; dev?: boolean }[] = [
-  { value: "steps", label: "Steps" },
-  { value: "instances", label: "Instances" },
+  { value: "large", label: "Graph" },
   { value: "hierarchy", label: "Hierarchy" },
-  { value: "large", label: "Large graph" },
+  { value: "steps", label: "Steps" },
   { value: "waterfall", label: "Waterfall" },
   { value: "timing", label: "Timing", dev: true },
-  { value: "runs", label: "Runs" },
+  { value: "handed", label: "Handed over" },
+  { value: "trend", label: "Trend" },
+  { value: "instances", label: "Instances", dev: true },
+  { value: "runs", label: "Saved runs", dev: true },
 ];
 viewTabs.items = VIEW_ITEMS.map(({ value, label }) => ({ value, label }));
 viewTabs.value = activeView;
 viewTabs.addEventListener("tab-change", (event) => showView(event.detail.value as ViewName));
 
 /** Views that are a page of their own: the step details (or the runs) take the place of the node details. */
-const WIDE_VIEWS: readonly ViewName[] = ["steps", "runs"];
+const WIDE_VIEWS: readonly ViewName[] = ["steps", "runs", "handed", "trend"];
+/** Views that are not a picture of the graph: no "No resources yet". */
+const PAGE_VIEWS: readonly ViewName[] = ["steps", "instances", "runs", "handed", "trend"];
 
 function showView(name: ViewName): void {
   activeView = name;
@@ -104,7 +109,13 @@ function showView(name: ViewName): void {
   byId("instances").hidden = name !== "instances";
   byId("timing").hidden = name !== "timing";
   byId("runs").hidden = name !== "runs";
-  byId("graph-empty").hidden = name === "runs" || name === "steps" || name === "instances" || store.stats.resources > 0;
+  byId("handed-view").hidden = name !== "handed";
+  // The run bar (pick a run, compare, the headline) belongs to the step views; the graph gets the room otherwise.
+  byId("run-bar").hidden = !(name === "steps" || name === "instances" || name === "timing");
+  byId("trend-view").hidden = name !== "trend";
+  if (name === "handed") arrange.renderHanded();
+  if (name === "trend") arrange.renderTrend(byId("trend-view"));
+  byId("graph-empty").hidden = PAGE_VIEWS.includes(name) || store.stats.resources > 0;
   byId("steps-tools").hidden = name !== "steps";
   byId("instances-tools").hidden = name !== "instances";
   byId("hierarchy-tools").hidden = name !== "hierarchy";
@@ -119,7 +130,7 @@ function showView(name: ViewName): void {
     updateCollapse();
   } else if (name === "large") view.refresh();
   else if (name === "runs") void runsPanel.refresh();
-  else updateTiming(true);
+  else if (name !== "handed" && name !== "trend") updateTiming(true);
   if (name === "steps" || name === "instances") {
     stepsRenderKey = "";
     updateSteps(true);
@@ -593,8 +604,11 @@ function applySimple(on: boolean): void {
   byId<SjSwitch>("critical-only").textContent = on ? "Longest chain only" : "Critical path only";
   runsPanel.setSimple(on);
   stepsRenderKey = "";
-  if (on && activeView === "timing") showView("steps");
+  if (on && VIEW_ITEMS.some((v) => v.dev && v.value === activeView)) showView("large");
   else updateSteps(true);
+  tabs.items = SOURCE_ITEMS.filter((s) => !(on && s.dev)).map(({ value, label }) => ({ value, label }));
+  if (on && tabs.value === "simulate") showTab("replay");
+  else tabs.value = tabs.value || "replay";
 }
 simpleSwitch.addEventListener("switch-change", (event) => applySimple(event.detail.checked));
 
@@ -619,9 +633,32 @@ const live = new LiveConnection({
     const connected = status === "open" || status === "connecting";
     byId<HTMLButtonElement>("live-connect").disabled = connected;
     byId<HTMLButtonElement>("live-disconnect").disabled = !connected;
+    liveOpen = connected;
     if (!connected && session?.source === "live") void saveSession();
   },
 });
+let liveOpen = false;
+/** Resources in the replay being played (the whole run, before it has all played). */
+let replayTotal = 0;
+
+/** What the run tools play now, for the Runs list's "Running now" and the run head. */
+function nowRunning(): NowRunning | null {
+  const playing = replay !== null && replayPlaying && !replay.finished;
+  if (!session && !liveOpen && !playing) return null;
+  const s = store.stats;
+  return {
+    runId: session?.source === "live" ? undefined : session?.id,
+    name: session?.name ?? store.info.name ?? "Live stream",
+    action: store.info.action === "destroy" ? "destroy" : "arrange",
+    playing: playing || liveOpen,
+    live: liveOpen || session?.source === "live",
+    resources: s.resources,
+    total: replay && session?.source !== "live" ? replayTotal : undefined,
+    inFlight: s.inFlight,
+    byState: { ...s.byState },
+    settled: store.info.action === "destroy" ? s.byState.deleted + s.byState.failed : s.byState.done + s.byState.deleted + s.byState.failed,
+  };
+}
 
 // ---------------------------------------------------------------- runs
 
@@ -675,6 +712,7 @@ async function saveSession(): Promise<void> {
     for (const key of [...totalsCache.keys()]) if (key.startsWith(`${run.id}|`)) totalsCache.delete(key);
     if (activeView === "runs") await runsPanel.refresh();
     else await refreshSavedRuns();
+    await arrange.runsSaved(run.id);
   } catch (error) {
     s.saved = false;
     runsStatus(`The run could not be saved: ${(error as Error).message}`);
@@ -699,11 +737,14 @@ function simulationName(scenario: Scenario, settings: SimSettings, params: Recor
   return `${scenario.name}: ${parts.join(", ")}`;
 }
 
-/** Shows a saved run: loads it into the player at its end, ready to replay, and opens a view (the steps by default). */
-function openRun(run: StoredRun, viewName: ViewName = "steps"): void {
-  loadLog(sortByTime([...run.events]), [], run.name, { run });
-  if (replay) applyStep(replay.seek(replay.end));
-  setReplayPlaying(false);
+/**
+ * Shows a saved run and opens a view (the live graph by default): at its end, ready to replay, or (`play`, a request
+ * just received) from the start, playing in real time so the calls in flight can be watched.
+ */
+function openRun(run: StoredRun, viewName: ViewName = "large", play = false): void {
+  loadLog(sortByTime([...run.events]), [], run.name, { run, realTime: play });
+  if (!play && replay) applyStep(replay.seek(replay.end));
+  setReplayPlaying(play);
   updateReplayStatus();
   runsStatus(`Opened "${run.name}".`);
   updateTiming(true);
@@ -835,12 +876,14 @@ function updateUi(): void {
   statInflight.setAttribute("value", String(s.inFlight));
   statInflight.setAttribute("note", `peak ${number(s.peakInFlight)} · ${number(s.callsStarted)} started`);
   statDone.setAttribute("value", String(s.succeeded));
-  statDone.setAttribute("note", `${number(s.byState.done)} resources done`);
+  const destroying = store.info.action === "destroy";
+  document.body.classList.toggle("destroy-run", destroying);
+  statDone.setAttribute("note", destroying ? `${number(s.byState.deleted)} resources deleted` : `${number(s.byState.done)} resources done`);
   statFailed.setAttribute("value", String(s.failed));
   statFailed.setAttribute("note", `${number(s.retries)} retries`);
   const tp = store.throughput();
   statThroughput.setAttribute("value", tp >= 100 ? String(Math.round(tp)) : tp.toFixed(1));
-  byId("graph-empty").hidden = s.resources > 0 || activeView === "runs";
+  byId("graph-empty").hidden = s.resources > 0 || PAGE_VIEWS.includes(activeView);
   updateFilters();
   if (activeView === "hierarchy") updateCollapse();
   if (detailsDirty) {
@@ -850,6 +893,7 @@ function updateUi(): void {
   updateSimStatus();
   updateReplayStatus();
   if (live.connected) byId("live-status").dataset.count = String(live.received);
+  arrange.tick();
 }
 
 const stateFilter = byId<SjToggleGroup>("state-filter");
@@ -994,12 +1038,14 @@ darkSwitch.addEventListener("switch-change", (event) => {
 const tabs = byId<SjTabs>("source-tabs");
 tabs.label = "Source";
 tabs.idPrefix = "src";
-tabs.items = [
-  { value: "simulate", label: "Simulate" },
-  { value: "replay", label: "Replay" },
+// Playback of the opened run, a runner's live stream, and (for developers) the generic script simulator.
+const SOURCE_ITEMS: { value: string; label: string; dev?: boolean }[] = [
+  { value: "replay", label: "Playback" },
   { value: "live", label: "Live" },
+  { value: "simulate", label: "Script", dev: true },
 ];
-tabs.value = "simulate";
+tabs.items = SOURCE_ITEMS.map(({ value, label }) => ({ value, label }));
+tabs.value = "replay";
 tabs.addEventListener("tab-change", (event) => showTab(event.detail.value));
 
 function showTab(value: string): void {
@@ -1247,7 +1293,7 @@ speedToggle.addEventListener("selection-change", (event) => {
 });
 
 /** `run`: an opened saved run (not saved again); `save: false`: replaying what is already in the graph. */
-function loadLog(events: GraphEvent[], errors: LineError[], what: string, options: { run?: StoredRun; save?: boolean } = {}): void {
+function loadLog(events: GraphEvent[], errors: LineError[], what: string, options: { run?: StoredRun; save?: boolean; realTime?: boolean } = {}): void {
   const status = byId("log-status");
   showErrors(byId("log-errors"), errors);
   if (!events.length) {
@@ -1266,6 +1312,9 @@ function loadLog(events: GraphEvent[], errors: LineError[], what: string, option
     void saveSession();
   }
   replay = new Replay(events);
+  // What the whole run settles: every resource, or for a destroy only what it deletes (what it leaves stays done).
+  const deletes = new Set(events.flatMap((e) => (e.event === "call.started" && e.action === "delete" ? (e.resources ?? (e.resource ? [e.resource] : [])) : [])));
+  replayTotal = deletes.size || new Set(events.flatMap((e) => (e.event === "resource.discovered" ? [e.id] : []))).size;
   scrubber.min = 0;
   scrubber.max = Math.max(1, replay.duration);
   scrubber.step = Math.max(1, Math.round(replay.duration / 2000));
@@ -1274,8 +1323,9 @@ function loadLog(events: GraphEvent[], errors: LineError[], what: string, option
   status.textContent = `${what}: ${number(events.length)} events over ${duration(replay.duration)}${errors.length ? `, ${errors.length} line(s) skipped` : ""}.`;
   view.follow = true;
   followSwitch.checked = true;
-  // Pick a speed that plays the whole log in about half a minute.
-  const fit = SPEEDS.find((s) => replay && replay.duration / s <= 30_000) ?? SPEEDS[SPEEDS.length - 1];
+  // Pick a speed that plays the whole log in about half a minute; a run just received plays in real time (or faster when long).
+  const fitted = SPEEDS.find((s) => replay && replay.duration / s <= 30_000) ?? SPEEDS[SPEEDS.length - 1];
+  const fit = options.realTime ? Math.max(1, fitted) : fitted;
   replaySpeed = fit;
   speedToggle.value = [`x${String(fit).replace(".", "_")}`];
   setReplayPlaying(true);
@@ -1403,27 +1453,29 @@ console.info(HELP);
 
 chooseScenario(scenarioId);
 setKnob("speed", SIM_SPEEDS.indexOf(simSpeed));
-showTab("simulate");
+showTab("replay");
 applySimple(simple);
-showView("steps");
-// The Arrange pages. A first visit gets a simulated history; then the run tools start on the newest saved run.
+showView("large");
+// Home is the Runs list (a first visit gets a simulated history); opening a run loads it into the run tools above.
 const arrange = new ArrangeApp({
   runStore,
-  async openRun(id) {
+  async openRun(id, play) {
     const run = await runStore.get(id);
-    if (run) openRun(run, activeView === "runs" ? "steps" : activeView);
+    if (run) openRun(run, "large", play);
   },
   runsChanged: () => refreshSavedRuns(),
+  current: () => nowRunning(),
+  liveEvents: () => store.log,
+  showLive() {
+    showTab("live");
+    byId<HTMLInputElement>("live-url").focus({ preventScroll: true });
+  },
+  showView: (name) => showView(name),
 });
 void arrange
   .start()
-  .catch((error: Error) => console.error("Arrange could not start:", error))
-  .then(() => refreshSavedRuns())
-  .then(async () => {
-    if (store.stats.events || !savedRuns.length) return;
-    const run = await runStore.get(savedRuns[0].id);
-    if (run && !store.stats.events) openRun(run, activeView);
-  });
+  .catch((error: Error) => console.error("Resource Graph could not start:", error))
+  .then(() => refreshSavedRuns());
 showDetails();
 updateUi();
 requestAnimationFrame(frame);

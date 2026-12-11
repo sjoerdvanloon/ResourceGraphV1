@@ -16,8 +16,11 @@ import {
 } from "../src/core/arrange/contract.ts";
 import { simulateDestroy } from "../src/core/arrange/destroy.ts";
 import { EXAMPLE_ARRANGEMENTS, EXAMPLE_BLOCKS } from "../src/core/arrange/examples.ts";
+import { actionOf, eventsFromResult, runSourceLabel, runStatus } from "../src/core/arrange/requests.ts";
 import { simulateArrangement } from "../src/core/arrange/simulate.ts";
+import { runView } from "../src/core/arrange/summary.ts";
 import { parseEvent } from "../src/core/events.ts";
+import { makeRun } from "../src/core/runs.ts";
 import { GraphStore } from "../src/core/store.ts";
 
 const leave = EXAMPLE_ARRANGEMENTS.find((a) => a.id === "leave-request-team")!;
@@ -131,5 +134,33 @@ test("destroy simulator: without the arrange events, a graph from target resourc
   assert.equal(store.stats.byState.deleted, 3);
   const first = sim.events.find((e) => e.event === "call.started");
   assert.equal(first && "resource" in first ? first.resource : "", "m1");
+});
 
+test("runs list: action, source and status of a saved run; a result without events still makes a graph", () => {
+  const { events, result } = arranged();
+  const arrange = makeRun({ name: "Leave request · request req-482", source: "simulated", events, scenario: "arrange:leave-request-team" });
+  assert.equal(actionOf(arrange), "arrange");
+  assert.equal(runSourceLabel(arrange), "Request (simulated)");
+  assert.equal(runStatus(arrange), "ready");
+  const history = makeRun({ name: "Leave request · pipeline 4", source: "simulated", events, scenario: "arrange:leave-request-team", settings: { pipeline: 4 } });
+  assert.equal(runSourceLabel(history), "Pipeline 4 (simulated)");
+  const dp = planDestroy(destroyRequest("run-1", arrangeReq()), stored, () => ({ result }));
+  if ("errors" in dp) throw new Error(dp.errors.join(" "));
+  const destroyEvents = simulateDestroy(dp, { from: events, failureRate: 0 }).events;
+  const destroy = makeRun({ name: "Destroy · request req-482-destroy", source: "simulated", events: destroyEvents, scenario: "destroy:leave-request-team" });
+  assert.equal(actionOf(destroy), "destroy");
+  assert.equal(runStatus(destroy), "destroyed");
+  const log = makeRun({ name: "a log", source: "replayed", events });
+  assert.equal(actionOf(log), undefined);
+  assert.equal(runSourceLabel(log), "Event log");
+  // A deleted item is not a failure in the run's summary.
+  assert.equal(runView(destroyEvents).ready, true);
+  // A result file without events: one resource per item, in its final state.
+  const graph = eventsFromResult({ ...result, events: undefined });
+  for (const e of graph) assert.ok(parseEvent(e).ok, JSON.stringify(e));
+  const store = new GraphStore();
+  store.applyAll(graph);
+  assert.equal(store.resources.size, result.resources.length);
+  assert.equal(store.stats.byState.done, result.resources.length);
+  assert.equal(store.items.size, result.resources.length);
 });
