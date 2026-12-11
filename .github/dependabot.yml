@@ -1,0 +1,22 @@
+# Update PRs go through the normal PR workflow (review, local checks, the owner's
+# approval before merge). Private @sjoerdvanloon modules are vendored tarballs
+# (file:vendor/...) and are not touched by Dependabot.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    ignore:
+      # The Node types follow the Node that builds the site (engines.node, Node 22):
+      # a newer major would type-check calls that Node 22 does not have. Raise both together by hand.
+      - dependency-name: "@types/node"
+        update-types: [version-update:semver-major]
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly

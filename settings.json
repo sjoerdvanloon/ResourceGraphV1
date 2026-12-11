@@ -1,0 +1,4 @@
+{
+  "about": "Every setting the app reads. One list for scripts/check-settings.mjs and .env.example. hosted: 'required' = must be set where it runs online, 'forbidden' = must not exist there, 'optional' otherwise. Values would live in Infisical (project resourcegraph), never here. Resource Graph is a static site with no server and no secrets, and reads no settings.",
+  "settings": []
+}
