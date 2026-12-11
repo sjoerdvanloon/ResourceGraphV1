@@ -13,7 +13,7 @@ import {
   type Entity,
 } from "../src/core/arrange/blueprint.ts";
 import { EXAMPLE_ARRANGEMENTS, EXAMPLE_BLOCKS, atRevision, historyPlan } from "../src/core/arrange/examples.ts";
-import { emptyEnv, recorded, SimEnvironment, simulateArrangement } from "../src/core/arrange/simulate.ts";
+import { emptyEnv, recorded, recordedActions, SimEnvironment, simulateArrangement } from "../src/core/arrange/simulate.ts";
 import { parseEvent } from "../src/core/events.ts";
 import { GraphStore } from "../src/core/store.ts";
 
@@ -123,8 +123,9 @@ test("arrange: the simulator makes everything once, then the suite's next run lo
 
   // A replay with the recorded times and actions gives the same length.
   const rec = recorded(second.events);
-  const actions = new Map([...second.actions].map(([k, a]) => [k, rec.actions.get(k) ?? a]));
-  const replay = simulateArrangement(leave, EXAMPLE_BLOCKS, { durations: rec.durations, actions, seed: 4 });
+  const actions = recordedActions(second.items, rec, second.resolved);
+  assert.deepEqual([...actions], [...second.actions]);
+  const replay = simulateArrangement(leave, EXAMPLE_BLOCKS, { replay: rec, actions, seed: 4 });
   assert.ok(Math.abs(replay.makespanMs - second.makespanMs) <= second.makespanMs * 0.05, `${replay.makespanMs} vs ${second.makespanMs}`);
 });
 

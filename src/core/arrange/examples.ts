@@ -196,7 +196,7 @@ export const EXAMPLE_ARRANGEMENTS: Arrangement[] = [
     tests: 11,
     description: "50 users, 120 cases over 3 types",
     revision: 1,
-    concurrency: 8,
+    concurrency: 5,
     updatedAt: AT,
     nodes: [
       { id: "searchUsers", label: "Fifty users", kind: "User", count: 50, pattern: "searcher-{nn}", reuse: "pipeline", handle: "users" },

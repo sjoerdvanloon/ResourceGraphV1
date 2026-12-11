@@ -23,6 +23,7 @@ import { renderBoard, renderDetails as renderStepDetails, renderInstances, resol
 import { Waterfall } from "./ui/waterfall.ts";
 import { buildTimeline, criticalPath, impact, kindStats, type PathStep, type Timeline } from "./core/timing.ts";
 import { LiveConnection } from "./ui/live.ts";
+import { ArrangeApp } from "./ui/arrange/app.ts";
 
 const style = document.createElement("style");
 style.textContent = themeStyles;
@@ -1403,12 +1404,24 @@ setKnob("speed", SIM_SPEEDS.indexOf(simSpeed));
 showTab("simulate");
 applySimple(simple);
 showView("steps");
-// Start on the newest saved run, so the steps view has something to show; a new visitor starts empty.
-void refreshSavedRuns().then(async () => {
-  if (store.stats.events || !savedRuns.length) return;
-  const run = await runStore.get(savedRuns[0].id);
-  if (run && !store.stats.events) openRun(run, activeView);
+// The Arrange pages. A first visit gets a simulated history; then the run tools start on the newest saved run.
+const arrange = new ArrangeApp({
+  runStore,
+  async openRun(id) {
+    const run = await runStore.get(id);
+    if (run) openRun(run, activeView === "runs" ? "steps" : activeView);
+  },
+  runsChanged: () => refreshSavedRuns(),
 });
+void arrange
+  .start()
+  .catch((error: Error) => console.error("Arrange could not start:", error))
+  .then(() => refreshSavedRuns())
+  .then(async () => {
+    if (store.stats.events || !savedRuns.length) return;
+    const run = await runStore.get(savedRuns[0].id);
+    if (run && !store.stats.events) openRun(run, activeView);
+  });
 showDetails();
 updateUi();
 requestAnimationFrame(frame);
@@ -1421,4 +1434,4 @@ fetch("/version.json")
   .catch(() => undefined);
 
 // A tiny hook for checking the page by hand or from a test browser.
-Object.assign(window, { resourceGraphDebug: { store, view, hierarchy } });
+Object.assign(window, { resourceGraphDebug: { store, view, hierarchy, arrange } });

@@ -1,8 +1,32 @@
 # AGENTS.md — Resource Graph
 
-A visualiser for resources discovered by many concurrent async calls: the graph builds up live as calls finish.
-Successor of the owner's Vue prototype [resource_state_vis](https://github.com/sjoerdvanloon/resource_state_vis)
-(`rmv/`, commit `efa198e`), which stays untouched. Static site, no server, no accounts, no secrets.
+"Test data, arranged before the tests run": a tool for the Arrange step of automated tests. Arrangements (recipes per
+suite) are described by blueprints (trees of what the tests need) built partly from blocks (reusable subtrees); an
+arrange run makes or finds everything in waves and hands the tests named handles. Underneath is the original run tool:
+a graph of resources discovered by many concurrent async calls, with steps, timing and saved runs, which is now the
+"Details" of an arrange run. Successor of the owner's Vue prototype
+[resource_state_vis](https://github.com/sjoerdvanloon/resource_state_vis) (`rmv/`, commit `efa198e`), which stays
+untouched. Static site, no server, no accounts, no secrets.
+
+## Arrange
+
+- Vocabulary in the UI (English): arrangement, blueprint, block, arrange run, wave, step, handle; reuse "Per test /
+  Per suite / Per pipeline"; if it exists "reuse by name / skip / make new"; after the tests "keep / delete". Status is
+  always a badge plus a word (Healthy, Flaky · 3 of 10, Slow, Failed, Not run yet; Reused, Created, Retried, Failed).
+- Pages (`src/ui/arrange/app.ts`, top `sj-tabs#page-tabs`, hash `#arrangements` / `#runs`): Arrangements
+  (`arrangements-page.ts`) and Arrange runs (the run tools in `index.html`'s `#page-runs`, driven by `main.ts`).
+- Arrangements and blocks live behind `ArrangeStore` (`src/core/arrange/store.ts`; `MemoryArrangeStore`, and
+  `IndexedDbArrangeStore` in `src/ui/arrange-store-idb.ts`, database `resourcegraph-arrange`), which starts with the
+  examples. A PostgreSQL-backed store would implement the same interface.
+- Arrange runs are ordinary saved runs in the RunStore: `scenario` is `arrange:<arrangement id>`, `settings` holds
+  `revision`, `concurrency`, `pipeline`, `tests`, `testsFailed` (`src/core/arrange/history.ts`). A first visit gets a
+  simulated history of ten pipelines (`seedHistory`; localStorage `resourcegraph.arrange.seeded`).
+- Import and export: one JSON file `{ format: "resourcegraph.arrange", version: 1, arrangements, blocks }`
+  (`parseArrangeFile` checks untrusted input and trims every string).
+- Insights (`src/core/arrange/insights.ts`) never guesses: every suggestion's saving is a replay of the newest recorded
+  runs (exact recorded call times) without the change minus with it. Flaky steps are nodes whose calls were retried or
+  failed, with the most common error.
+- Examples use the case-management test API and made-up names only (`user-01`, `Team Support`, `LR-001`).
 
 ## Commands
 

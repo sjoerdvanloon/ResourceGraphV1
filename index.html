@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="description" content="Watch a graph of resources build up live while many asynchronous calls discover them." />
+    <meta name="description" content="Resource Graph: test data, arranged before the tests run. Blueprints, arrange runs and insights for the Arrange step of automated tests." />
     <title>Resource Graph</title>
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
   </head>
@@ -11,7 +11,7 @@
     <header class="top">
       <div class="brand">
         <h1>Resource Graph</h1>
-        <p class="tagline">Which steps of creating resources cost the most, and did a change help?</p>
+        <p class="tagline">Test data, arranged before the tests run</p>
       </div>
       <div class="top-actions">
         <a class="link dev-only" href="/console-examples.html" target="_blank" rel="noopener">Console API</a>
@@ -20,6 +20,11 @@
       </div>
     </header>
 
+    <nav class="page-nav" aria-label="Pages"><sj-tabs id="page-tabs"></sj-tabs></nav>
+
+    <section id="page-arrangements" class="page page-arrangements" role="tabpanel" aria-labelledby="page-tab-arrangements"></section>
+
+    <section id="page-runs" class="page page-runs" role="tabpanel" aria-labelledby="page-tab-runs" hidden>
     <section id="run-bar" class="run-bar" aria-label="The run you are looking at">
       <div class="run-pickers">
         <label class="field inline"><span>Run</span><select id="run-pick"></select></label>
@@ -203,6 +208,7 @@
         <p class="hint">Choose a node to see its calls, their timings and retries.</p>
       </aside>
     </main>
+    </section>
 
     <footer class="foot">
       <span>Event format version 2 · no server, nothing leaves your browser</span>
