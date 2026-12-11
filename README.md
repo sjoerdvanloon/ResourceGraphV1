@@ -165,18 +165,18 @@ marked **v2**; a version-1 log is a valid version-2 log without them.
 
 | `event` | Fields | Meaning |
 | --- | --- | --- |
-| `call.started` | `call`, `resource`?, `resources`? (**v2**), `parent`?, `label`?, `operation`? (**v2**), `collection`? (**v2**), `step`? (**v2**), `attrs`? (**v2**) | A call started (it got a slot). `resource` is what it resolves; a batch call lists every resource it creates in `resources`; `parent` is the resource whose work started it. `operation` is what the call does (`createUser`), `collection` the group it belongs to (`Users`), `step` the id of the run's step that made it. `attrs` (**v2**, an object of up to 20 text, number or true/false values) are the call's own attributes, such as `{"caseType":"Complaint"}`, which the steps view can group by |
+| `call.started` | `call`, `resource`?, `resources`? (**v2**), `parent`?, `label`?, `operation`? (**v2**), `collection`? (**v2**), `step`? (**v2**), `attrs`? (**v2**), `action`? | A call started (it got a slot). `resource` is what it resolves; a batch call lists every resource it creates in `resources`; `parent` is the resource whose work started it. `operation` is what the call does (`createUser`), `collection` the group it belongs to (`Users`), `step` the id of the run's step that made it. `attrs` (**v2**, an object of up to 20 text, number or true/false values) are the call's own attributes, such as `{"caseType":"Complaint"}`, which the steps view can group by. `action` (`delete`) marks a call that deletes its resources (a destroy run): they go to `deleting`, then `deleted` or `failed` |
 | `step.started` (**v2**) | `step`, `operation`?, `collection`?, `parent`?, `label`? | A step of the script began (`Users` / `createUser`). `parent` is the step it runs in, so steps nest |
 | `step.ended` (**v2**) | `step`, `error`? | The step ended; `error` when it threw |
 | `resource.ready` (**v2**) | `id` | The resource's dependencies are done; from now on it only waits for a slot |
-| `run.info` (**v2**) | `name`?, `source`? (`simulated`, `replayed`, `live`, `recorded`), `concurrency`?, `arrangement`?, `suite`?, `revision`?, `scope`? | Describes the run; `concurrency` is the limit it ran with, used when the timing views reschedule it. An arrange run names its arrangement, suite and blueprint revision |
+| `run.info` (**v2**) | `name`?, `source`? (`simulated`, `replayed`, `live`, `recorded`), `concurrency`?, `arrangement`?, `suite`?, `revision`?, `scope`?, `action`? (`arrange`, `destroy`), `request`? | Describes the run; `concurrency` is the limit it ran with, used when the timing views reschedule it. An arrange run names its arrangement, suite and blueprint revision; a destroy run says `"action":"destroy"` |
 | `test.ended` (**v2**) | `test`, `got`?, `result` (`passed`, `failed`, `skipped`) | After an arrange run: a test that used the data ended; `got` says what it was given (`LR-001, reporter user-03`) |
 | `call.succeeded` | `call` | The call finished well |
 | `call.failed` | `call`, `error`? | The call gave up |
 | `call.retried` | `call`, `attempt`? (≥ 2), `error`? | The current attempt failed and a new one starts now |
-| `resource.discovered` | `id`, `type`, `label`?, `parent`?, `via`? | A resource became known. `parent` makes it a child in the discovery tree; `via` is the call that found it |
+| `resource.discovered` | `id`, `type`, `label`?, `parent`?, `via`?, `state`? | A resource became known. `parent` makes it a child in the discovery tree; `via` is the call that found it; `state` is the state it starts in (`done` for what a destroy run will delete) |
 | `edge.added` | `from`, `to`, `kind`? (`child` or `depends`, default `child`) | An extra edge. `depends`: `from` needs `to` |
-| `resource.state` | `id`, `state` (`pending`, `in_progress`, `done`, `failed`) | Sets the state directly; from then on calls no longer change it |
+| `resource.state` | `id`, `state` (`pending`, `in_progress`, `done`, `failed`, `deleting`, `deleted`) | Sets the state directly; from then on calls no longer change it |
 
 ```
 {"v":2,"event":"run.info","ts":1765443600000,"name":"seed 12 Dec","source":"recorded","concurrency":4}
@@ -202,21 +202,24 @@ any more it is failed if one of its calls failed, else done. A call or edge that
 counted as ignored. In an NDJSON log, blank lines and lines starting with `#` or `//` are skipped and a bad line is
 reported by number without losing the rest; the log is sorted by `ts` before replay.
 
-## Arrange request and result, version 1
+## Arrange or destroy request and result, version 2
 
 The contract with a calling system (a test framework or pipeline). Today the site opens both as files; later a service
 takes requests over HTTP and runs them in the background with the same headless runner (see AGENTS.md, "Later: running
 as a service"). Types, checks and JSON Schemas are in `src/core/arrange/contract.ts`; the schemas are served at
-[`/schemas/arrange-request.v1.json`](public/schemas/arrange-request.v1.json) and
-[`/schemas/arrange-result.v1.json`](public/schemas/arrange-result.v1.json) (`npm run schemas` writes them; a test fails
-when they are out of date).
+[`/schemas/arrange-request.v2.json`](public/schemas/arrange-request.v2.json) and
+[`/schemas/arrange-result.v2.json`](public/schemas/arrange-result.v2.json) (`npm run schemas` writes them; a test fails
+when they are out of date). Version 1 ([request](public/schemas/arrange-request.v1.json),
+[result](public/schemas/arrange-result.v1.json)) had no `action`; its files are still read, as an arrange.
 
-**ArrangeRequest** (`format: "resourcegraph.arrange-request"`, `version: 1`):
+**ArrangeRequest** (`format: "resourcegraph.arrange-request"`, `version: 2`):
 
 | Field | Meaning |
 | --- | --- |
+| `action` | `arrange` (make the data) or `destroy` (tear it down) |
 | `requestId` | The caller's id. The same id gives the same run tag, so the names are reproducible |
-| `arrangement` | `{ "inline": <arrangement>, "blocks": [...] }` or `{ "ref": { "id": "leave-request-team", "revision": 3 } }` |
+| `arrangement` | `{ "inline": <arrangement>, "blocks": [...] }` or `{ "ref": { "id": "leave-request-team", "revision": 3 } }`; required to arrange, optional to destroy (it only gives the order) |
+| `target` | To destroy: `{ "runId": "…" }` (everything that run made, never what it reused) or `{ "resources": [{ "key", "kind", "externalId", "name"?, "node"?, "needs"? }] }` |
 | `scope` | `{ "pipeline": "482", "suite": "Case handling", "test": "opens a leave request" }`; only `pipeline` is required |
 | `environment` | The test environment by name (`test-03`); its API address and secrets are configured on the server |
 | `options` | `concurrency` (1–64), `retries` (0–10), `cleanup`: `blueprint` (each item as its blueprint says), `keep` or `delete` |
@@ -224,12 +227,18 @@ when they are out of date).
 
 A request never carries secrets: a field whose name looks like one (`token`, `password`, `apiKey`, …) is refused.
 
-**ArrangeResult** (`format: "resourcegraph.arrange-result"`, `version: 1`): `requestId`, `runId`, `status` (`queued`,
-`running`, `ready`, `failed`, `cleaned-up`), `arrangement` (id, name, revision), `startedAt`, `endedAt`, `handles`,
-`resources`, `errors` and, in a file, the run's `events`. Every resource has its final `name`, its `externalId` (the id
-the test API gave it), `kind`, `action` (`created`, `reused` with `via` `lookup` or `skip`, `failed`), the blueprint
-`node` it came from, its `handle` and `index`, `reuse` and `cleanup`. `handles` holds the same resources under their
-handles: `result.handles.users.reporter[0].externalId`.
+**ArrangeResult** (`format: "resourcegraph.arrange-result"`, `version: 2`): `action`, `requestId`, `runId`, `status`
+(`queued`, `running`, `ready`, `failed`, `cleaned-up`, `destroyed`), `arrangement` (id, name, revision), `startedAt`,
+`endedAt`, `handles`, `resources`, `errors` and, in a file, the run's `events`. Every resource has its final `name`, its
+`externalId` (the id the test API gave it), `kind`, `action` (`created`, `reused` with `via` `lookup` or `skip`,
+`deleted`, `failed`), the blueprint `node` it came from, its `handle` and `index`, `reuse` and `cleanup`. `handles`
+holds the same resources under their handles: `result.handles.users.reporter[0].externalId` (a destroy hands nothing
+over: `{}`).
+
+**Destroy order.** Deepest first, one wave at a time: by the blueprint's waves in reverse when the arrangement is known,
+else by `needs` (what belongs to something goes before it), else by kind: cases and actors, then permissions and
+memberships, then case types, teams, groups and users. Every resource starts as `done` in the event log and goes to
+`deleting`, then `deleted`; a failed delete stays `failed` and visible.
 
 **Names are unique per run.** Names come from the patterns deterministically. In a request, a per-test item gets the
 run tag (six characters from the request id: `LR-001-k3x9q2`) and a shared item the pipeline (`user-01-482`), unless its
@@ -240,7 +249,7 @@ reporter`). So arrange runs at the same time in one test environment never make 
 
 | `event` | Fields | Meaning |
 | --- | --- | --- |
-| `arrange.item` (**v2**) | `key`, `node`, `kind`, `name`, `externalId`?, `action` (`created`, `reused`, `failed`), `via`? (`lookup`, `skip`) | One item of an arrange run is settled, with its final name and external id; a skipped item has no call, so this is the only trace of it |
+| `arrange.item` (**v2**) | `key`, `node`, `kind`, `name`, `externalId`?, `action` (`created`, `reused`, `failed`, `deleted`), `via`? (`lookup`, `skip`) | One item of an arrange run is settled, with its final name and external id; a skipped item has no call, so this is the only trace of it |
 
 ## Recording a real script
 

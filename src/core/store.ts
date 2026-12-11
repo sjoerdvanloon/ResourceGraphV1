@@ -1,6 +1,6 @@
 // The graph store: folds events into resources, calls and edges, and keeps the counters up to date as it goes.
 // Pure TypeScript, no DOM. The view drains `takeChanges()` once per frame and only touches what changed.
-import type { ArrangeItem, EdgeKind, GraphEvent, ResourceState, RunSource, TestResult } from "./events.ts";
+import type { ArrangeItem, EdgeKind, GraphEvent, ResourceState, RunAction, RunSource, TestResult } from "./events.ts";
 import { IncrementalLayout, type Point } from "./layout.ts";
 
 export interface Attempt {
@@ -25,6 +25,8 @@ export interface CallRecord {
   step?: string;
   /** The call's own attributes, for grouping ({"caseType": "Complaint"}). */
   attrs?: Record<string, string>;
+  /** Set for a call that deletes its resources (a destroy run). */
+  action?: "delete";
   status: CallStatus;
   start: number;
   end?: number;
@@ -123,6 +125,8 @@ export interface RunInfoState {
   suite?: string;
   revision?: number;
   scope?: string;
+  action?: RunAction;
+  request?: string;
 }
 
 /** An arrange run: a test that used the arranged data (`test.ended`). */
@@ -211,6 +215,7 @@ export class GraphStore {
         const r = this.#create(event.id, event.type, event.ts, event.parent, false);
         r.label = event.label;
         r.via = event.via;
+        if (event.state) this.#setState(r, event.state);
         if (event.parent) this.#edge(event.parent, event.id, "child");
         break;
       }
@@ -242,6 +247,8 @@ export class GraphStore {
           suite: event.suite ?? this.info.suite,
           revision: event.revision ?? this.info.revision,
           scope: event.scope ?? this.info.scope,
+          action: event.action ?? this.info.action,
+          request: event.request ?? this.info.request,
           concurrency: event.concurrency ?? this.info.concurrency,
         };
         break;
@@ -302,6 +309,7 @@ export class GraphStore {
           start: event.ts,
           attempts: [{ start: event.ts }],
         };
+        if (event.action === "delete") call.action = "delete";
         if (event.operation) call.operation = event.operation;
         if (event.collection) call.collection = event.collection;
         if (event.attrs) call.attrs = { ...event.attrs };
@@ -320,7 +328,7 @@ export class GraphStore {
           if (!existed && event.parent) this.#edge(event.parent, r.id, "child");
           r.calls.push(call.id);
           r.firstStart = r.firstStart === undefined ? event.ts : Math.min(r.firstStart, event.ts);
-          if (!r.explicitState) this.#setState(r, "in_progress");
+          if (!r.explicitState) this.#setState(r, call.action === "delete" ? "deleting" : "in_progress");
           this.#changed.add(r.id);
         }
         break;
@@ -366,8 +374,12 @@ export class GraphStore {
             if (!this.#latestEnd || event.ts >= this.#latestEnd.ts) this.#latestEnd = { id: r.id, ts: event.ts };
             if (!r.explicitState) {
               const calls = r.calls.map((id) => this.calls.get(id));
-              if (!calls.some((c) => c?.status === "running"))
-                this.#setState(r, calls.some((c) => c?.status === "failed") ? "failed" : "done");
+              if (!calls.some((c) => c?.status === "running")) {
+                // A destroy run: the resource's last delete call says whether it is gone.
+                const deletes = calls.filter((c) => c?.action === "delete");
+                if (deletes.length) this.#setState(r, deletes[deletes.length - 1]?.status === "failed" ? "failed" : "deleted");
+                else this.#setState(r, calls.some((c) => c?.status === "failed") ? "failed" : "done");
+              }
             }
             this.#changed.add(r.id);
           }
@@ -526,7 +538,7 @@ function emptyStats(): Stats {
     events: 0,
     ignored: 0,
     resources: 0,
-    byState: { pending: 0, in_progress: 0, done: 0, failed: 0 },
+    byState: { pending: 0, in_progress: 0, done: 0, failed: 0, deleting: 0, deleted: 0 },
     byType: new Map(),
     callsStarted: 0,
     inFlight: 0,

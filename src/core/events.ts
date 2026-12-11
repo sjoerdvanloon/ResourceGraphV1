@@ -12,7 +12,13 @@ export type RunSource = (typeof RUN_SOURCES)[number];
 export const TEST_RESULTS = ["passed", "failed", "skipped"] as const;
 export type TestResult = (typeof TEST_RESULTS)[number];
 
-export const RESOURCE_STATES = ["pending", "in_progress", "done", "failed"] as const;
+export const RESOURCE_STATES = ["pending", "in_progress", "done", "failed", "deleting", "deleted"] as const;
+/** What a call does to its resources: creates them (the default) or deletes them (a destroy run). */
+export const CALL_ACTIONS = ["create", "delete"] as const;
+export type CallAction = (typeof CALL_ACTIONS)[number];
+/** What a run does: arranges data, or destroys it. */
+export const RUN_ACTIONS = ["arrange", "destroy"] as const;
+export type RunAction = (typeof RUN_ACTIONS)[number];
 export type ResourceState = (typeof RESOURCE_STATES)[number];
 
 export const EDGE_KINDS = ["child", "depends"] as const;
@@ -43,6 +49,8 @@ export interface CallStarted extends Base {
   collection?: string;
   step?: string;
   attrs?: Record<string, string>;
+  /** "delete": the call deletes its resources (they go to deleting, then deleted). Left out: it creates them. */
+  action?: CallAction;
 }
 
 /** At most this many attributes per call; longer keys and values are refused or cut. */
@@ -86,6 +94,10 @@ export interface RunInfo extends Base {
   suite?: string;
   revision?: number;
   scope?: string;
+  /** What the run does: arranges data (the default) or destroys it. */
+  action?: RunAction;
+  /** The request it ran for. */
+  request?: string;
 }
 /** An arrange run: a test that used the arranged data ended. `got` says what it was given ("LR-001, reporter user-03"). */
 export interface TestEnded extends Base {
@@ -109,7 +121,7 @@ export interface ArrangeItem extends Base {
   action: ItemAction;
   via?: "lookup" | "skip";
 }
-export const ITEM_ACTIONS = ["created", "reused", "failed"] as const;
+export const ITEM_ACTIONS = ["created", "reused", "failed", "deleted"] as const;
 export type ItemAction = (typeof ITEM_ACTIONS)[number];
 export interface CallSucceeded extends Base {
   event: "call.succeeded";
@@ -136,6 +148,8 @@ export interface ResourceDiscovered extends Base {
   label?: string;
   parent?: string;
   via?: string;
+  /** The state it starts in: "done" for a resource that already exists (what a destroy run will delete). */
+  state?: ResourceState;
 }
 /** An edge between two resources. `child` is part of the discovery tree, `depends` is an extra dependency (drawn in its own colour). */
 export interface EdgeAdded extends Base {
@@ -290,6 +304,7 @@ export function parseEvent(input: unknown, now: () => number = Date.now): ParseR
         break;
       case "run.info":
         need("arrangement", false);
+        need("request", false);
         need("suite", false);
         need("scope", false);
         need("name", false);
@@ -313,10 +328,18 @@ export function parseEvent(input: unknown, now: () => number = Date.now): ParseR
     event.kind = kind;
     if (fields.from === fields.to) return { ok: false, error: "an edge cannot point to itself" };
   }
-  if (name === "resource.state") {
+  if (name === "resource.state" || (name === "resource.discovered" && o.state !== undefined)) {
     if (!(RESOURCE_STATES as readonly unknown[]).includes(o.state))
       return { ok: false, error: `"state" must be one of ${RESOURCE_STATES.join(", ")}` };
     event.state = o.state;
+  }
+  if (name === "call.started" && o.action !== undefined) {
+    if (!(CALL_ACTIONS as readonly unknown[]).includes(o.action)) return { ok: false, error: `"action" must be one of ${CALL_ACTIONS.join(", ")}` };
+    if (o.action !== "create") event.action = o.action;
+  }
+  if (name === "run.info" && o.action !== undefined) {
+    if (!(RUN_ACTIONS as readonly unknown[]).includes(o.action)) return { ok: false, error: `"action" must be one of ${RUN_ACTIONS.join(", ")}` };
+    event.action = o.action;
   }
   if (name === "resource.discovered" && fields.parent === fields.id) return { ok: false, error: "a resource cannot be its own parent" };
   if (name === "step.started" && fields.parent === fields.step) return { ok: false, error: "a step cannot be its own parent" };

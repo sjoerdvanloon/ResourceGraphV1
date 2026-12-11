@@ -1,0 +1,177 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://resourcegraph.sjoerdvanloon.nl/schemas/arrange-result.v2.json",
+  "title": "Resource Graph arrange or destroy result, version 2",
+  "type": "object",
+  "required": [
+    "format",
+    "version",
+    "action",
+    "requestId",
+    "runId",
+    "status",
+    "arrangement",
+    "handles",
+    "resources",
+    "errors"
+  ],
+  "properties": {
+    "format": {
+      "const": "resourcegraph.arrange-result"
+    },
+    "version": {
+      "const": 2
+    },
+    "action": {
+      "enum": [
+        "arrange",
+        "destroy"
+      ]
+    },
+    "requestId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$"
+    },
+    "runId": {
+      "type": "string"
+    },
+    "status": {
+      "enum": [
+        "queued",
+        "running",
+        "ready",
+        "failed",
+        "cleaned-up",
+        "destroyed"
+      ]
+    },
+    "arrangement": {
+      "type": "object",
+      "required": [
+        "id",
+        "name",
+        "revision"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "revision": {
+          "type": "integer"
+        }
+      }
+    },
+    "startedAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "endedAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "handles": {
+      "type": "object",
+      "description": "Each handle path holds a resource (as in resources, without key) or an array of them"
+    },
+    "resources": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "key",
+          "node",
+          "kind",
+          "name",
+          "action",
+          "handle",
+          "reuse",
+          "cleanup"
+        ],
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "node": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "externalId": {
+            "type": "string"
+          },
+          "action": {
+            "enum": [
+              "created",
+              "reused",
+              "failed",
+              "deleted"
+            ]
+          },
+          "via": {
+            "enum": [
+              "lookup",
+              "skip"
+            ]
+          },
+          "handle": {
+            "type": "string"
+          },
+          "index": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "reuse": {
+            "enum": [
+              "test",
+              "suite",
+              "pipeline"
+            ]
+          },
+          "cleanup": {
+            "enum": [
+              "keep",
+              "delete"
+            ]
+          }
+        }
+      }
+    },
+    "errors": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "message"
+        ],
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "node": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "events": {
+      "type": "array",
+      "description": "The run's events in the Resource Graph event format, version 2",
+      "items": {
+        "type": "object",
+        "required": [
+          "event"
+        ]
+      }
+    }
+  }
+}

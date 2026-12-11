@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
-import { exampleRequest, parseArrangeResult, type ArrangeRequest } from "../src/core/arrange/contract.ts";
+import { destroyRequest, exampleRequest, parseArrangeResult, type ArrangeRequest } from "../src/core/arrange/contract.ts";
 import { EXAMPLE_ARRANGEMENTS, EXAMPLE_BLOCKS } from "../src/core/arrange/examples.ts";
 import { runView } from "../src/core/arrange/summary.ts";
 import { parseEvent, type GraphEvent } from "../src/core/events.ts";
@@ -120,6 +120,45 @@ test("runner: teardown deletes what the run made as the blueprint says, never wh
   const mine = all.result.resources.filter((r) => r.action === "created").map((r) => r.externalId!);
   await all.teardown();
   assert.ok(mine.every((id) => !api.items.has(id)));
+});
+
+test("runner: a destroy request tears down what an earlier run made, deepest first, through the adapters' delete", async () => {
+  const api = simulatedApi();
+  const lines: string[] = [];
+  const first = await runArrangement(request("req-a"), api.adapters, { library });
+  await first.close();
+  const run = await runArrangement(request("req-b"), api.adapters, { library, runId: "run-b" });
+  await run.close();
+  const made = run.result.resources.filter((r) => r.action === "created");
+  const before = api.items.size;
+  const order: string[] = [];
+  const adapters: Adapters = {};
+  for (const [kind, a] of Object.entries(api.adapters))
+    adapters[kind] = {
+      ...a,
+      async delete(id, item) {
+        order.push(kind);
+        return a.delete!(id, item);
+      },
+    };
+  const destroy = await runArrangement(destroyRequest("run-b", request("req-b")), adapters, { library, previous: run.result, write: (l) => lines.push(l) });
+  assert.equal(destroy.result.action, "destroy");
+  assert.equal(destroy.result.status, "destroyed", JSON.stringify(destroy.result.errors));
+  assert.equal(destroy.result.resources.filter((r) => r.action === "deleted").length, made.length);
+  for (const r of made) assert.ok(!api.items.has(r.externalId!), `${r.name} is gone`);
+  assert.equal(api.items.size, before - made.length, "what it reused stays");
+  // Deepest first: of the kinds this run made, each goes in one block, actors before cases, cases before case types.
+  const rank = ["Actor", "Case", "Permission", "Membership", "CaseType", "Team", "Group", "User"].filter((k) => order.includes(k));
+  assert.ok(rank.length >= 2, order.join(","));
+  for (let i = 1; i < rank.length; i++) assert.ok(order.lastIndexOf(rank[i - 1]) < order.indexOf(rank[i]), order.join(","));
+  const events = lines.map((l) => JSON.parse(l));
+  for (const e of events) assert.ok(parseEvent(e).ok, JSON.stringify(e));
+  assert.ok(events.some((e) => e.event === "call.started" && e.action === "delete"));
+  assert.ok(events.filter((e) => e.event === "resource.discovered").every((e) => e.state === "done"));
+  await destroy.close();
+  // A kind without delete is named.
+  const noDelete: Adapters = { ...api.adapters, Case: { create: api.adapters.Case.create } };
+  await assert.rejects(runArrangement(destroyRequest("run-b", request("req-b")), noDelete, { library, previous: run.result }), /No adapter with "delete" for "Case"/);
 });
 
 test("runner: a failing call fails its items and what needs them; known items are skipped without a call", async () => {
