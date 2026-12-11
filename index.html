@@ -92,15 +92,21 @@
       </aside>
 
       <section class="graph-area" aria-label="Graph">
+        <sj-tabs id="view-tabs"></sj-tabs>
         <div class="filters">
           <sj-toggle-group id="state-filter" shape="pill"></sj-toggle-group>
           <sj-toggle-group id="type-filter" shape="pill"></sj-toggle-group>
         </div>
+        <div id="hierarchy-tools" class="hierarchy-tools" hidden>
+          <span class="hint">Collapse a kind into one node with a count:</span>
+          <sj-toggle-group id="collapse-kinds" shape="pill"></sj-toggle-group>
+        </div>
         <div class="graph-wrap">
           <div id="graph" class="graph" role="img" aria-label="Graph of resources; choose a node for its details"></div>
+          <div id="hierarchy" class="graph" role="img" aria-label="Resources in layers by kind; choose a node or a link for its details" hidden></div>
           <sj-empty id="graph-empty" heading="No resources yet">Start a simulation, load a log, connect to a stream or call <code>resourceGraph.emit()</code> in the console.</sj-empty>
           <div class="graph-tools">
-            <sj-switch id="follow" checked>Follow</sj-switch>
+            <sj-switch id="follow" class="large-only" checked>Follow</sj-switch>
             <button id="fit" type="button">Fit</button>
             <button id="clear-highlight" type="button" hidden>Show all</button>
             <button id="download" type="button">Download log</button>
@@ -112,6 +118,7 @@
             <li><span class="dot done"></span>Done</li>
             <li><span class="dot failed"></span>Failed</li>
             <li><span class="line depends"></span>Depends on</li>
+            <li class="hierarchy-only" hidden><span class="line link"></span>Link (membership, permission), coloured by state</li>
           </ul>
         </div>
       </section>
@@ -123,7 +130,7 @@
     </main>
 
     <footer class="foot">
-      <span>Event format version 1 · no server, nothing leaves your browser</span>
+      <span>Event format version 2 · no server, nothing leaves your browser</span>
       <span id="version"></span>
     </footer>
     <script type="module" src="/src/main.ts"></script>

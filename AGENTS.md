@@ -31,6 +31,9 @@ Shared modules and practices: see [ArchitectureV1](https://github.com/sjoerdvanl
   `takeChanges()` so the view only touches what changed. Keeps every event in `log` for download and replay.
 - `src/core/layout.ts` — incremental, deterministic placement: a node's position is fixed when it is discovered (roots
   on a golden-angle spiral, a root's children by the golden angle, deeper children in a cone away from the grandparent).
+- `src/core/layered.ts` — the hierarchy layout: link kinds (resources that only join two others) become edges, kinds
+  get layers by the longest path in the graph of kinds, nodes are ordered by their neighbours' height, tall layers wrap
+  into columns that suit the screen's aspect, and collapsed kinds merge into one node with a count.
 - `src/core/replay.ts` — playback on the log's own clock: speed, seek, rewind; going back means rebuilding.
 - `src/core/ndjson.ts` — NDJSON and live-message parsing (bad lines reported by number) and `toNdjson`.
 - `src/core/sim/` — `engine.ts` is a discrete-event simulation (queue, concurrency limit, latency, failure, retries with
@@ -41,6 +44,9 @@ Shared modules and practices: see [ArchitectureV1](https://github.com/sjoerdvanl
 - `src/ui/graph-view.ts` — sigma.js 4 on graphology. A fixed custom bounding box (doubled when outgrown, with the camera
   corrected) keeps the picture from rescaling; "Follow" refits the camera as the graph grows and turns off when the
   person zooms or drags. Sizes are in screen pixels and shrink as the node count grows.
+- `src/ui/hierarchy-view.ts` — a second sigma.js view on its own graph, drawn from `layeredLayout` (diffed, so only
+  what changed is touched) at most every 300 ms while the hierarchy tab is shown; labels appear once rows are 14 px
+  apart; link edges are clickable.
 - `src/ui/details.ts` (node details, calls and attempts on a timeline), `src/ui/live.ts` (WebSocket / SSE),
   `src/main.ts` (wiring, frame loop, panels), `src/style.css`.
 

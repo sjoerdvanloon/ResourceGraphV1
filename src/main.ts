@@ -13,6 +13,7 @@ import { GraphStore, type ResourceRecord } from "./core/store.ts";
 import { renderDetails } from "./ui/details.ts";
 import { byId, duration, el, number, STATE_LABELS } from "./ui/dom.ts";
 import { GraphView, type Palette } from "./ui/graph-view.ts";
+import { HierarchyView } from "./ui/hierarchy-view.ts";
 import { LiveConnection } from "./ui/live.ts";
 
 const style = document.createElement("style");
@@ -54,6 +55,59 @@ function withAlpha(color: string, alpha: number): string {
 
 let selected: string | null = null;
 const view = new GraphView(graphBox, store, readPalette(), { onSelect: select });
+const hierarchyBox = byId("hierarchy");
+const hierarchy = new HierarchyView(hierarchyBox, store, readPalette(), { onSelect: select });
+
+// ---------------------------------------------------------------- views
+
+type ViewName = "large" | "hierarchy";
+let activeView: ViewName = "large";
+const viewTabs = byId<SjTabs>("view-tabs");
+viewTabs.label = "View";
+viewTabs.idPrefix = "view";
+viewTabs.items = [
+  { value: "large", label: "Large graph" },
+  { value: "hierarchy", label: "Hierarchy" },
+];
+viewTabs.value = activeView;
+viewTabs.addEventListener("tab-change", (event) => showView(event.detail.value as ViewName));
+
+function showView(name: ViewName): void {
+  activeView = name;
+  viewTabs.value = name;
+  graphBox.hidden = name !== "large";
+  hierarchyBox.hidden = name !== "hierarchy";
+  byId("hierarchy-tools").hidden = name !== "hierarchy";
+  for (const node of document.querySelectorAll<HTMLElement>(".large-only")) node.hidden = name !== "large";
+  for (const node of document.querySelectorAll<HTMLElement>(".hierarchy-only")) node.hidden = name !== "hierarchy";
+  if (name === "hierarchy") {
+    hierarchy.resize();
+    hierarchy.update(true);
+    updateCollapse();
+  } else view.refresh();
+}
+
+const collapseToggle = byId<SjToggleGroup>("collapse-kinds");
+collapseToggle.label = "Collapse a kind into a count";
+collapseToggle.multiple = true;
+collapseToggle.allowEmpty = true;
+let lastCollapseOptions = "";
+collapseToggle.addEventListener("selection-change", (event) => {
+  const byKey = new Map([...typeKeys].map(([type, key]) => [key, type]));
+  hierarchy.setCollapsed(event.detail.value.map((key) => byKey.get(key)).filter((t): t is string => t !== undefined));
+});
+
+function updateCollapse(): void {
+  const layout = hierarchy.layout;
+  const kinds = layout ? layout.kinds.filter((k) => !layout.linkKinds.includes(k)).slice(0, 50) : [];
+  const options = kinds.map((kind) => ({ value: typeKey(kind), label: kind, count: store.stats.byType.get(kind) ?? 0 }));
+  const json = JSON.stringify(options);
+  if (json === lastCollapseOptions) return;
+  lastCollapseOptions = json;
+  collapseToggle.options = options;
+  collapseToggle.value = kinds.filter((k) => hierarchy.collapsed.has(k)).map((k) => typeKey(k));
+  collapseToggle.hidden = options.length === 0;
+}
 
 // ---------------------------------------------------------------- sources
 
@@ -94,6 +148,7 @@ function applyStep(step: Step): void {
   apply(step.events);
   if (step.reset) {
     view.rebuild();
+    hierarchy.markDirty();
     store.takeChanges();
     if (selected && !store.resources.has(selected)) select(null);
     detailsDirty = true;
@@ -105,8 +160,10 @@ function clearAll(): void {
   store.clear();
   store.takeChanges();
   view.reset();
+  hierarchy.reset();
+  hierarchy.update(true);
   select(null);
-  view.highlight(null);
+  highlight(null);
   byId("clear-highlight").hidden = true;
   uiDirty = true;
 }
@@ -137,11 +194,13 @@ function frame(now: number): void {
   const changes = store.takeChanges();
   if (changes.addedNodes.length || changes.changedNodes.length || changes.addedEdges.length) {
     view.sync(changes);
+    hierarchy.markDirty();
     uiDirty = true;
     if (selected && !detailsDirty)
       detailsDirty =
         changes.changedNodes.includes(selected) || changes.addedEdges.some((e) => e.from === selected || e.to === selected);
   }
+  if (activeView === "hierarchy" && hierarchy.update()) updateCollapse();
   if (now - lastUi > 250 && (uiDirty || simRunning || replayPlaying)) {
     lastUi = now;
     uiDirty = false;
@@ -181,6 +240,7 @@ function updateUi(): void {
   }
   byId("graph-empty").hidden = s.resources > 0;
   updateFilters();
+  if (activeView === "hierarchy") updateCollapse();
   if (detailsDirty) {
     detailsDirty = false;
     showDetails();
@@ -237,8 +297,12 @@ function updateFilters(): void {
 
 function applyFilter(): void {
   const allStates = shownStates.size === RESOURCE_STATES.length;
-  if (allStates && chosenTypes.size === 0) view.setFilter(null);
-  else view.setFilter((r: ResourceRecord) => shownStates.has(r.state) && (chosenTypes.size === 0 || chosenTypes.has(r.type)));
+  const filter =
+    allStates && chosenTypes.size === 0
+      ? null
+      : (r: ResourceRecord) => shownStates.has(r.state) && (chosenTypes.size === 0 || chosenTypes.has(r.type));
+  view.setFilter(filter);
+  hierarchy.setFilter(filter);
 }
 
 stateFilter.addEventListener("selection-change", (event) => {
@@ -256,6 +320,7 @@ const detailsPanel = byId("details");
 function select(id: string | null): void {
   selected = id;
   view.select(id);
+  hierarchy.select(id);
   showDetails();
 }
 
@@ -273,6 +338,7 @@ function showDetails(): void {
 
 function highlight(ids: string[] | null): void {
   view.highlight(ids);
+  hierarchy.highlight(ids);
   byId("clear-highlight").hidden = ids === null;
 }
 
@@ -296,7 +362,7 @@ followSwitch.addEventListener("switch-change", (event) => {
 graphBox.addEventListener("follow-change", () => {
   followSwitch.checked = false;
 });
-byId("fit").addEventListener("click", () => view.fit(true));
+byId("fit").addEventListener("click", () => (activeView === "hierarchy" ? hierarchy.fit() : view.fit(true)));
 byId("clear").addEventListener("click", () => {
   stopSimulation();
   setReplayPlaying(false);
@@ -319,6 +385,7 @@ darkSwitch.checked = document.body.dataset.sjMode === "dark";
 darkSwitch.addEventListener("switch-change", (event) => {
   document.body.dataset.sjMode = event.detail.checked ? "dark" : "light";
   view.setPalette(readPalette());
+  hierarchy.setPalette(readPalette());
 });
 
 // ---------------------------------------------------------------- source tabs
@@ -706,6 +773,7 @@ console.info(HELP);
 chooseScenario(scenarioId);
 setKnob("speed", SIM_SPEEDS.indexOf(simSpeed));
 showTab("simulate");
+showView("large");
 showDetails();
 updateUi();
 requestAnimationFrame(frame);
@@ -718,4 +786,4 @@ fetch("/version.json")
   .catch(() => undefined);
 
 // A tiny hook for checking the page by hand or from a test browser.
-Object.assign(window, { resourceGraphDebug: { store, view } });
+Object.assign(window, { resourceGraphDebug: { store, view, hierarchy } });
