@@ -84,6 +84,23 @@ What it can and cannot tell:
 - Batch calls are one call: making a kind faster makes its batches faster.
 - The concurrency comes from the run (`run.info`); when it is missing, the peak number of calls in flight is used.
 
+## Runs
+
+Every run is kept in this browser (IndexedDB): a simulation when it finishes (or "(stopped)" when another starts), a
+loaded log, a live stream when it closes, an imported file. The **Runs** tab lists them with their source, date, size
+and makespan. Open one (it loads at its end, ready to replay, and shows its timing), rename it, export it as a
+`.run.json` file, delete it, or import a run file or a recorder's NDJSON. Pick a run as A and another as B to
+compare: makespan and counts, per kind the mean, p95 and time on the critical path, and how the critical path changed
+(its kinds in order, and the resources on only one of the two paths). The run file is
+`{ "format": "resourcegraph.run", "version": 1, "run": { id, name, createdAt, source, summary, events, ... } }`.
+Storage sits behind a small `RunStore` interface; AGENTS.md describes how a PostgreSQL-backed store would plug in.
+
+**Why not EventLog or PerfDash** (the owner's shared modules): EventLog is an audit log of domain changes in a host's
+own database, written by a trusted server with an actor and a tenant; PerfDash aggregates a host's request and
+database metrics. A run here is a self-contained timing trace of one script or simulation, kept whole so it can be
+replayed and rescheduled, with no server, no actor and no host application. Neither fits without bending it; the run
+store follows their example of keeping storage behind an adapter instead.
+
 ## Event format, version 2
 
 One JSON object per event. `event` says what happened; `ts` is milliseconds (a Unix epoch time or any clock that only

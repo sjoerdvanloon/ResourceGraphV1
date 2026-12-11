@@ -132,6 +132,16 @@
             <table id="kind-table" class="table"></table>
             <div class="buttons"><button id="show-path" type="button">Show the critical path on the graphs</button></div>
           </section>
+          <section id="runs" class="graph timing runs" aria-label="Saved runs" hidden>
+            <p class="hint">Every run you simulate, replay, stream or import is saved here automatically, in this browser only (IndexedDB). Export a run to keep or share it as a file.</p>
+            <div class="buttons">
+              <button id="run-save" type="button">Save the current graph as a run</button>
+              <label class="button file-button">Import a run or a recording<input id="run-import" type="file" accept=".json,.ndjson,.jsonl,.log,.txt,application/json,application/x-ndjson,text/plain" /></label>
+            </div>
+            <p id="runs-status" class="status" role="status"></p>
+            <table id="runs-table" class="table runs-table"></table>
+            <div id="compare" class="compare"></div>
+          </section>
           <sj-empty id="graph-empty" heading="No resources yet">Start a simulation, load a log, connect to a stream or call <code>resourceGraph.emit()</code> in the console.</sj-empty>
           <div class="graph-tools graph-only">
             <sj-switch id="follow" class="large-only" checked>Follow</sj-switch>
