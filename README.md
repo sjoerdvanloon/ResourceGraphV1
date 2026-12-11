@@ -194,6 +194,46 @@ any more it is failed if one of its calls failed, else done. A call or edge that
 counted as ignored. In an NDJSON log, blank lines and lines starting with `#` or `//` are skipped and a bad line is
 reported by number without losing the rest; the log is sorted by `ts` before replay.
 
+## Arrange request and result, version 1
+
+The contract with a calling system (a test framework or pipeline). Today the site opens both as files; later a service
+takes requests over HTTP and runs them in the background with the same headless runner (see AGENTS.md, "Later: running
+as a service"). Types, checks and JSON Schemas are in `src/core/arrange/contract.ts`; the schemas are served at
+[`/schemas/arrange-request.v1.json`](public/schemas/arrange-request.v1.json) and
+[`/schemas/arrange-result.v1.json`](public/schemas/arrange-result.v1.json) (`npm run schemas` writes them; a test fails
+when they are out of date).
+
+**ArrangeRequest** (`format: "resourcegraph.arrange-request"`, `version: 1`):
+
+| Field | Meaning |
+| --- | --- |
+| `requestId` | The caller's id. The same id gives the same run tag, so the names are reproducible |
+| `arrangement` | `{ "inline": <arrangement>, "blocks": [...] }` or `{ "ref": { "id": "leave-request-team", "revision": 3 } }` |
+| `scope` | `{ "pipeline": "482", "suite": "Case handling", "test": "opens a leave request" }`; only `pipeline` is required |
+| `environment` | The test environment by name (`test-03`); its API address and secrets are configured on the server |
+| `options` | `concurrency` (1–64), `retries` (0–10), `cleanup`: `blueprint` (each item as its blueprint says), `keep` or `delete` |
+| `callback` | `{ "url": "https://…" }`: where the result is posted when it is ready or failed |
+
+A request never carries secrets: a field whose name looks like one (`token`, `password`, `apiKey`, …) is refused.
+
+**ArrangeResult** (`format: "resourcegraph.arrange-result"`, `version: 1`): `requestId`, `runId`, `status` (`queued`,
+`running`, `ready`, `failed`, `cleaned-up`), `arrangement` (id, name, revision), `startedAt`, `endedAt`, `handles`,
+`resources`, `errors` and, in a file, the run's `events`. Every resource has its final `name`, its `externalId` (the id
+the test API gave it), `kind`, `action` (`created`, `reused` with `via` `lookup` or `skip`, `failed`), the blueprint
+`node` it came from, its `handle` and `index`, `reuse` and `cleanup`. `handles` holds the same resources under their
+handles: `result.handles.users.reporter[0].externalId`.
+
+**Names are unique per run.** Names come from the patterns deterministically. In a request, a per-test item gets the
+run tag (six characters from the request id: `LR-001-k3x9q2`) and a shared item the pipeline (`user-01-482`), unless its
+pattern places `{run}`, `{pipeline}`, `{suite}` or `{test}` itself or is made from its parent's name (`{parent}
+reporter`). So arrange runs at the same time in one test environment never make two items with the same name.
+
+**In the event format** the run reports every settled item, which is how a result is rebuilt from events:
+
+| `event` | Fields | Meaning |
+| --- | --- | --- |
+| `arrange.item` (**v2**) | `key`, `node`, `kind`, `name`, `externalId`?, `action` (`created`, `reused`, `failed`), `via`? (`lookup`, `skip`) | One item of an arrange run is settled, with its final name and external id; a skipped item has no call, so this is the only trace of it |
+
 ## Recording a real script
 
 [`recorder/recorder.ts`](recorder/recorder.ts) times the calls of a real script and writes the format above. It has no

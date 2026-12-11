@@ -156,7 +156,40 @@ export interface Resolved {
 
 const MAX_COUNT = 10_000;
 const ID_RE = /^[A-Za-z][A-Za-z0-9_-]{0,59}$/;
+/** Placeholders that number items; the scope placeholders ({run}, {pipeline}, {suite}, {test}) only make names unique. */
 const PLACEHOLDERS = ["n", "nn", "nnn", "parent"];
+const SCOPE_PLACEHOLDERS = ["run", "pipeline", "suite", "test"];
+
+/** Tags that make names unique when arrange runs happen at the same time in one test environment. */
+export interface Naming {
+  /** Per run: deterministic from the request id (`runTag`). Per-test items without a scope placeholder end in `-<run>`. */
+  run: string;
+  /** Per pipeline: shared items without a scope placeholder end in `-<pipeline>`. */
+  pipeline?: string;
+  suite?: string;
+  test?: string;
+}
+
+/** A short tag that is the same for the same request id: FNV-1a, base 36, six characters. */
+export function runTag(requestId: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < requestId.length; i++) {
+    h ^= requestId.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h.toString(36).padStart(6, "0").slice(-6);
+}
+
+/** A tag safe in a name: lower case letters, digits and dashes, at most 24 characters. */
+export function nameTag(value: string): string {
+  return (
+    value
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 24) || "x"
+  );
+}
 
 /** Problems with a name pattern, or [] when it is fine. */
 export function patternErrors(pattern: string, count: number): string[] {
@@ -173,20 +206,36 @@ export function patternErrors(pattern: string, count: number): string[] {
   if (depth !== 0) return ["its braces do not match"];
   const used = [...pattern.matchAll(/\{([^}]*)\}/g)].map((m) => m[1]);
   for (const p of used)
-    if (!PLACEHOLDERS.includes(p)) errors.push(`{${p}} is not a placeholder; use {n}, {nn}, {nnn} or {parent}`);
+    if (!PLACEHOLDERS.includes(p) && !SCOPE_PLACEHOLDERS.includes(p))
+      errors.push(`{${p}} is not a placeholder; use {n}, {nn}, {nnn}, {parent}, {run}, {pipeline}, {suite} or {test}`);
   if (count > 1 && !used.some((p) => PLACEHOLDERS.includes(p))) errors.push("it gives every item the same name: add {n} or {parent}");
   return errors;
 }
 
-/** Item `index`'s name. */
-export function renderName(pattern: string, index: number, parentName = ""): string {
+/** Item `index`'s name. Scope placeholders are left out (with the dash before them) when there is no naming. */
+export function renderName(pattern: string, index: number, parentName = "", naming?: Naming): string {
   const n = index + 1;
-  return pattern
+  let name = pattern
     .replaceAll("{nnn}", String(n).padStart(3, "0"))
     .replaceAll("{nn}", String(n).padStart(2, "0"))
     .replaceAll("{n}", String(n))
-    .replaceAll("{parent}", parentName)
-    .trim();
+    .replaceAll("{parent}", parentName);
+  for (const p of SCOPE_PLACEHOLDERS) {
+    const value = naming?.[p as keyof Naming];
+    name = value ? name.replaceAll(`{${p}}`, nameTag(value)) : name.replace(new RegExp(`[-_ .]?\\{${p}\\}`, "g"), "");
+  }
+  return name.trim();
+}
+
+/**
+ * The final name of an item when names must be unique: a per-test item gets the run's tag, a shared item the
+ * pipeline's, unless its pattern already has a scope placeholder or is made from its parent's (unique) name.
+ */
+export function uniqueName(pattern: string, reuse: Reuse, index: number, parentName: string, naming: Naming): string {
+  const name = renderName(pattern, index, parentName, naming);
+  if (/\{(run|pipeline|suite|test|parent)\}/.test(pattern)) return name;
+  if (reuse === "test") return `${name}-${nameTag(naming.run)}`;
+  return naming.pipeline ? `${name}-${nameTag(naming.pipeline)}` : name;
 }
 
 function own<T>(value: T | undefined, fallback: T): T {
@@ -335,8 +384,8 @@ export function matchIndex(index: number, mine: number, count: number): number {
   return index % count;
 }
 
-/** Every item to arrange, in an order where what an item needs comes before it. */
-export function expand(resolved: Resolved): PlannedItem[] {
+/** Every item to arrange, in an order where what an item needs comes before it. With `naming`, names are unique per run. */
+export function expand(resolved: Resolved, naming?: Naming): PlannedItem[] {
   if (resolved.errors.length) return [];
   const items: PlannedItem[] = [];
   const byKey = new Map<string, PlannedItem>();
@@ -346,12 +395,13 @@ export function expand(resolved: Resolved): PlannedItem[] {
       const ownKeys = n.needs.map((d) => `${d}#${matchIndex(i, n.count, resolved.byId.get(d)!.count)}`).filter((k) => byKey.has(k));
       const all = n.startEach ? ownKeys : n.needs.flatMap((d) => Array.from({ length: resolved.byId.get(d)!.count }, (_, j) => `${d}#${j}`));
       const parentKey = n.parent ? ownKeys.find((k) => k.startsWith(`${n.parent}#`)) : ownKeys[0];
+      const parentName = (parentKey ?? ownKeys[0]) ? (byKey.get((parentKey ?? ownKeys[0])!)?.name ?? "") : "";
       const item: PlannedItem = {
         key: `${n.id}#${i}`,
         node: n.id,
         index: i,
         kind: n.kind!,
-        name: renderName(n.pattern, i, parentKey ? (byKey.get(parentKey)?.name ?? "") : (ownKeys[0] ? byKey.get(ownKeys[0])?.name : "") ?? ""),
+        name: naming ? uniqueName(n.pattern, n.reuse, i, parentName, naming) : renderName(n.pattern, i, parentName),
         own: ownKeys,
         waitFor: all.filter((k) => byKey.has(k)),
         wave: n.wave,

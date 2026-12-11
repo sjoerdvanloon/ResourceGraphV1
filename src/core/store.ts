@@ -1,6 +1,6 @@
 // The graph store: folds events into resources, calls and edges, and keeps the counters up to date as it goes.
 // Pure TypeScript, no DOM. The view drains `takeChanges()` once per frame and only touches what changed.
-import type { EdgeKind, GraphEvent, ResourceState, RunSource, TestResult } from "./events.ts";
+import type { ArrangeItem, EdgeKind, GraphEvent, ResourceState, RunSource, TestResult } from "./events.ts";
 import { IncrementalLayout, type Point } from "./layout.ts";
 
 export interface Attempt {
@@ -133,9 +133,13 @@ export interface TestRecord {
   ts: number;
 }
 
+export type ItemRecord = Omit<ArrangeItem, "event">;
+
 export class GraphStore {
   /** Tests that reported back after an arrange run, in order. */
   readonly tests: TestRecord[] = [];
+  /** An arrange run's settled items by key, with their final names and external ids (`arrange.item`). */
+  readonly items = new Map<string, ItemRecord>();
   readonly resources = new Map<string, ResourceRecord>();
   readonly calls = new Map<string, CallRecord>();
   readonly edges = new Map<string, EdgeRecord>();
@@ -162,6 +166,7 @@ export class GraphStore {
     this.edges.clear();
     this.steps.clear();
     this.tests.length = 0;
+    this.items.clear();
     this.log.length = 0;
     this.info = {};
     this.#layout.reset();
@@ -239,6 +244,12 @@ export class GraphStore {
           scope: event.scope ?? this.info.scope,
           concurrency: event.concurrency ?? this.info.concurrency,
         };
+        break;
+      }
+      case "arrange.item": {
+        const { event: _e, ts, ...item } = event;
+        void _e;
+        this.items.set(item.key, { ...item, ts });
         break;
       }
       case "test.ended":

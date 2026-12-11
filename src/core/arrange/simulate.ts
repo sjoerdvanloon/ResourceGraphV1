@@ -18,6 +18,7 @@ import {
   type Entity,
   type Existing,
   type KindDef,
+  type Naming,
   type PlannedItem,
   type Resolved,
   type ResolvedNode,
@@ -82,6 +83,8 @@ export interface ArrangeSimOptions {
   nodeLatency?: ReadonlyMap<string, number>;
   /** Forces what happens to each item. */
   actions?: ReadonlyMap<string, Action>;
+  /** Unique names per run (a request's run tag and scope); without it, names are the patterns' plain names. */
+  naming?: Naming;
   /** Changes a node after the blueprint is read (a what-if for Insights). */
   tweak?: (node: ResolvedNode) => void;
   /** A node's own chance that a call attempt fails (a flaky step). */
@@ -114,7 +117,7 @@ export function simulateArrangement(arrangement: Arrangement, blocks: readonly B
   const resolved = resolve(arrangement, blocks, kinds);
   if (resolved.errors.length) throw new Error(resolved.errors[0]);
   for (const n of resolved.nodes) options.tweak?.(n);
-  const items = expand(resolved);
+  const items = expand(resolved, options.naming);
   const env = options.env ?? new SimEnvironment(emptyEnv(), arrangement.suite);
   const actions = new Map<string, Action>();
   for (const item of items) actions.set(item.key, options.actions?.get(item.key) ?? decide(resolved.byId.get(item.node)!, item, env));
@@ -193,27 +196,40 @@ export function simulateArrangement(arrangement: Arrangement, blocks: readonly B
   const info = events.find((e) => e.event === "run.info");
   if (info && info.event === "run.info") Object.assign(info, { arrangement: arrangement.id, suite: arrangement.suite, revision: arrangement.revision, scope: "suite" });
 
-  // What was made: every item whose call succeeded (or that was there already).
-  const done = new Set<string>();
+  // What was made: every item whose call succeeded (or that was there already), and when.
+  const done = new Map<string, number>();
+  const settledAt = new Map<string, number>();
   const callResources = new Map<string, string[]>();
   let failed = 0;
   let end = options.t0 ?? 0;
   for (const e of events) {
     end = Math.max(end, e.ts);
     if (e.event === "call.started") callResources.set(e.call, e.resources ?? (e.resource ? [e.resource] : []));
-    else if (e.event === "call.succeeded") for (const k of callResources.get(e.call) ?? []) done.add(k);
-    else if (e.event === "call.failed") failed++;
+    else if (e.event === "call.succeeded") for (const k of callResources.get(e.call) ?? []) done.set(k, e.ts);
+    else if (e.event === "call.failed") {
+      failed++;
+      for (const k of callResources.get(e.call) ?? []) settledAt.set(k, e.ts);
+    }
   }
   const rng = mulberry32((options.seed ?? 1) * 7919 + 17);
   const entities = new Map<string, Entity>();
+  const itemEvents: GraphEvent[] = [];
   for (const item of items) {
     const action = actions.get(item.key)!;
+    const node = resolved.byId.get(item.node)!;
+    const base = { event: "arrange.item" as const, key: item.key, node: item.node, kind: item.kind, name: item.name };
     if (action === "skip" || done.has(item.key)) {
-      const id = `${item.kind.toLowerCase()}-${Math.floor(rng() * 0xffffff).toString(16).padStart(6, "0")}`;
-      entities.set(item.key, { id, name: item.name, kind: item.kind });
-      const node = resolved.byId.get(item.node)!;
+      // A shared item keeps its id in the environment; a new one gets a fresh id from the (simulated) API.
+      const externalId = `${item.kind.toLowerCase()}-${Math.floor(rng() * 0xffffff).toString(16).padStart(6, "0")}`;
+      entities.set(item.key, { id: externalId, name: item.name, kind: item.kind, externalId, node: item.node, action: action === "create" ? "created" : "reused" });
       if (action === "create" && node.reuse !== "test" && node.cleanup === "keep") env.add(node.reuse, item.kind, item.name);
-    }
+      itemEvents.push({ ...base, ts: done.get(item.key) ?? (options.t0 ?? 0), externalId, action: action === "create" ? "created" : "reused", ...(action === "create" ? {} : { via: action }) });
+    } else itemEvents.push({ ...base, ts: settledAt.get(item.key) ?? end, action: "failed" });
+  }
+  if (!replay) {
+    // Each item's settlement goes in at its time; a stable sort keeps the order of events at the same time.
+    events.push(...itemEvents);
+    events.sort((a, b) => a.ts - b.ts);
   }
   const handles = buildHandles(resolved, entities);
   if (options.tests && !replay) events.push(...testEvents(arrangement, resolved, items, entities, failed > 0, options.seed ?? 1, end));
