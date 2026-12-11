@@ -39,6 +39,7 @@ export class HierarchyView {
   readonly graph = new Graph<NodeAttrs, EdgeAttrs>({ type: "directed", multi: false, allowSelfLoops: false });
   readonly renderer: Sigma<NodeAttrs, EdgeAttrs>;
   readonly collapsed = new Set<string>();
+  #seenKinds = new Set<string>();
   layout: LayeredLayout | null = null;
   #store: GraphStore;
   #palette: Palette;
@@ -92,6 +93,12 @@ export class HierarchyView {
     if (!force && now - this.#lastLayout < RELAYOUT_MS) return false;
     this.#dirty = false;
     this.#lastLayout = now;
+    // Every kind starts collapsed into one node with a count; what the person opens stays open.
+    for (const kind of this.#store.stats.byType.keys())
+      if (!this.#seenKinds.has(kind)) {
+        this.#seenKinds.add(kind);
+        this.collapsed.add(kind);
+      }
     const nodes = [...this.#store.resources.values()].map((r) => ({
       id: r.id,
       kind: r.type,
@@ -205,10 +212,15 @@ export class HierarchyView {
     g.forEachNode((id) => {
       if (!keepNodes.has(id)) g.dropNode(id);
     });
-    const keepEdges = new Set<string>();
+    // Drop the edges that are gone first: with kinds collapsed, two edges of the layout can join the same two nodes
+    // (a link kind and a dependency between the same kinds), and the graph holds one edge per direction; the first wins.
+    const keepEdges = new Set(layout.edges.map((e) => e.id));
+    g.forEachEdge((id) => {
+      if (!keepEdges.has(id)) g.dropEdge(id);
+    });
     for (const e of layout.edges) {
       if (!g.hasNode(e.from) || !g.hasNode(e.to)) continue;
-      keepEdges.add(e.id);
+      if (!g.hasEdge(e.id) && g.hasDirectedEdge(e.from, e.to)) continue;
       const merged = e.count ?? 1;
       const attrs: EdgeAttrs = {
         kind: e.kind,
@@ -219,9 +231,6 @@ export class HierarchyView {
       if (g.hasEdge(e.id)) g.replaceEdgeAttributes(e.id, attrs);
       else g.addDirectedEdgeWithKey(e.id, e.from, e.to, attrs);
     }
-    g.forEachEdge((id) => {
-      if (!keepEdges.has(id)) g.dropEdge(id);
-    });
   }
 
   #hidden(id: string | null): boolean {

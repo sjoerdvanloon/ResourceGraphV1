@@ -75,6 +75,11 @@ test("steps: impact names the slow step, and totals match across runs", () => {
   const key = best!.node.key;
   assert.equal(totals.steps.get(key)?.calls, 12);
   assert.equal(totals.steps.get(key)?.totalMs, best!.node.totalMs);
+  assert.equal(totals.worthiest, undefined);
+  // With the impact (as the runs matrix asks for it) the saved totals name the same step.
+  const withImpact = stepTotals(events, "collection", true);
+  assert.equal(withImpact.worthiest?.key, key);
+  assert.equal(withImpact.worthiest?.savedMs, best!.savedMs);
 });
 
 test("steps: logs without steps fall back to one step per kind, and every scenario emits steps", () => {

@@ -350,16 +350,23 @@ export function worthiest(model: StepModel, impacts: StepImpact): { node: StepNo
 
 export interface StepTotals {
   makespan: number;
+  /** With `withImpact`: the step most worth speeding up and what twice as fast would save. */
+  worthiest?: { key: string; name: string; totalMs: number; savedMs: number };
   /** Per node key (base key when not split by an attribute). */
   steps: Map<string, Pick<StepNode, "key" | "collection" | "operation" | "name" | "calls" | "failed" | "retried" | "totalMs" | "meanMs" | "p95Ms" | "busyMs">>;
 }
 
 /** A saved run's steps, for "this step in every run" and the runs matrix. */
-export function stepTotals(events: readonly GraphEvent[], groupBy: GroupBy = "collection"): StepTotals {
+export function stepTotals(events: readonly GraphEvent[], groupBy: GroupBy = "collection", withImpact = false): StepTotals {
   const store = new GraphStore();
   store.applyAll(events);
   const tl = buildTimeline(store);
-  const model = buildStepModel(store, tl, groupBy === "wave" ? "collection" : groupBy, []);
+  const model = buildStepModel(store, tl, groupBy === "wave" ? "collection" : groupBy, withImpact ? criticalPath(tl) : []);
+  let best: StepTotals["worthiest"];
+  if (withImpact && model.nodes.length) {
+    const w = worthiest(model, stepImpacts(tl, model));
+    if (w) best = { key: w.node.key, name: w.node.name, totalMs: w.node.totalMs, savedMs: w.savedMs };
+  }
   const steps: StepTotals["steps"] = new Map();
   for (const n of model.nodes)
     steps.set(n.key, {
@@ -375,5 +382,5 @@ export function stepTotals(events: readonly GraphEvent[], groupBy: GroupBy = "co
       p95Ms: n.p95Ms,
       busyMs: n.busyMs,
     });
-  return { makespan: tl.makespan, steps };
+  return best ? { makespan: tl.makespan, steps, worthiest: best } : { makespan: tl.makespan, steps };
 }
