@@ -130,6 +130,27 @@ export interface Scenario {
   jitter?(ctx: ScenarioContext): number;
   /** Resources of this type created in one call, at most. */
   batchSize?(type: string, ctx: ScenarioContext): number;
+  /** The step that creates each type (its collection and operation); `stepFor` falls back to "create <type>". */
+  steps?: Readonly<Record<string, StepDef>>;
+  /** Attributes the call for this resource carries, for grouping ({"caseType": "Complaint"}). */
+  attributes?(resource: SimResource, ctx: ScenarioContext): Record<string, string> | undefined;
+}
+
+export interface StepDef {
+  collection: string;
+  operation: string;
+}
+
+/** The step a resource type belongs to; the same fallback the steps view uses for logs without steps. */
+export function stepFor(scenario: Pick<Scenario, "steps">, type: string): StepDef {
+  return scenario.steps?.[type] ?? { collection: type, operation: `create ${type}` };
+}
+
+interface SimStep {
+  id: string;
+  open: number;
+
+  ended: boolean;
 }
 
 interface Action {
@@ -172,6 +193,8 @@ export class Simulation {
   #now = 0;
   #started = false;
   #ids = new Map<string, number>();
+  /** One step per collection and operation, started when its first resource is asked for. */
+  #steps = new Map<string, SimStep>();
 
   /** `t0` is the timestamp (ms) of simulated time zero; events carry `t0 + simulated ms`. */
   constructor(scenario: Scenario, settings: Partial<SimSettings> = {}, t0 = 0, params: Record<string, number> = {}) {
@@ -212,6 +235,7 @@ export class Simulation {
       this.#now = Math.max(this.#now, action.time);
       this.#finishAttempt(action.call);
     }
+    if (this.done) this.#endSteps();
     this.#now = Math.max(this.#now, ms);
     const out = this.#out;
     this.#out = [];
@@ -269,6 +293,47 @@ export class Simulation {
     this.#pump();
   }
 
+  #stepKey(type: string): string {
+    const def = stepFor(this.scenario, type);
+    return `${def.collection}\u0000${def.operation}`;
+  }
+
+  /** A resource of this type is asked for: its step starts if it has not yet. */
+  #openStep(type: string): void {
+    const key = this.#stepKey(type);
+    let step = this.#steps.get(key);
+    if (!step) {
+      const def = stepFor(this.scenario, type);
+      step = { id: `s${this.#steps.size + 1}`, open: 0, ended: false };
+      this.#steps.set(key, step);
+      this.#emit({ event: "step.started", ts: this.#ts(), step: step.id, operation: def.operation, collection: def.collection });
+    }
+    step.open++;
+  }
+
+  /**
+   * A resource of this type is created, failed or lost. A creation script plans everything up front, so its step ends
+   * when nothing of it is left; in a discovery scenario more may come, so steps end with the run.
+   */
+  #closeStep(type: string): void {
+    const step = this.#steps.get(this.#stepKey(type));
+    if (!step) return;
+    step.open = Math.max(0, step.open - 1);
+
+    if (step.open === 0 && this.scenario.waitForDependencies && !step.ended) {
+      step.ended = true;
+      this.#emit({ event: "step.ended", ts: this.#ts(), step: step.id });
+    }
+  }
+
+  #endSteps(): void {
+    for (const step of this.#steps.values())
+      if (!step.ended) {
+        step.ended = true;
+        this.#emit({ event: "step.ended", ts: this.#ts(), step: step.id });
+      }
+  }
+
   #uniqueId(base: string): string {
     if (!this.resources.has(base) && !this.#ids.has(base)) {
       this.#ids.set(base, 1);
@@ -297,6 +362,7 @@ export class Simulation {
       data: { ...(parent?.data ?? {}), ...(spawn.data ?? {}) },
     };
     this.resources.set(id, resource);
+    this.#openStep(resource.type);
     const sameType = this.byType.get(resource.type);
     if (sameType) sameType.push(id);
     else this.byType.set(resource.type, [id]);
@@ -344,6 +410,8 @@ export class Simulation {
     this.#lost.add(id);
     this.#waiting.delete(id);
     this.#emit({ event: "resource.state", ts: this.#ts(), id, state: "failed" });
+    const lost = this.resources.get(id);
+    if (lost) this.#closeStep(lost.type);
     for (const next of this.#dependents.get(id) ?? []) this.#lose(next);
     this.#dependents.delete(id);
   }
@@ -407,6 +475,13 @@ export class Simulation {
       };
       if (ids.length > 1) event.resources = ids;
       if (resource.parent) event.parent = resource.parent;
+      const def = stepFor(this.scenario, resource.type);
+      event.operation = def.operation;
+      event.collection = def.collection;
+      const step = this.#steps.get(this.#stepKey(resource.type));
+      if (step) event.step = step.id;
+      const attrs = this.scenario.attributes?.(resource, this.#ctx());
+      if (attrs && Object.keys(attrs).length) event.attrs = attrs;
       this.#emit(event);
       this.#schedule(call.id, this.#latency(resource, ids.length));
     }
@@ -460,6 +535,10 @@ export class Simulation {
         const created = this.resources.get(id);
         if (created) for (const spawn of this.scenario.children(created, this.#ctx())) this.#spawn(spawn, created, call.id);
       }
+    }
+    for (const id of call.resources) {
+      const settled = this.resources.get(id);
+      if (settled) this.#closeStep(settled.type);
     }
     this.#pump();
   }

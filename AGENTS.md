@@ -43,8 +43,13 @@ Shared modules and practices: see [ArchitectureV1](https://github.com/sjoerdvanl
 - `src/core/ndjson.ts` — NDJSON and live-message parsing (bad lines reported by number) and `toNdjson`.
 - `src/core/sim/` — `engine.ts` is a discrete-event simulation (queue, concurrency limit, latency, failure, retries with
   backoff, waiting for dependencies, batch calls) that emits ordinary events; `case-management.ts` is the creation
-  script (users, groups, teams, memberships, permissions, case types, cases); `scenarios.ts` has the discovery
-  scenarios (cloud deployment, web crawler, package resolver).
+  script (users, groups, teams, memberships, permissions, case types, cases, actors); `scenarios.ts` has the discovery
+  scenarios (cloud deployment, web crawler, package resolver). Each scenario maps its kinds to steps (`steps`:
+  collection and operation); the engine emits a step when its first resource is asked for and ends it when nothing of
+  it is left (or with the run, for discovery), and calls carry `operation`, `collection`, `step` and `attrs`.
+- `src/core/steps.ts` — the steps model: calls per step (collection + operation; logs without steps fall back to
+  "create <kind>" in collection <kind>), split per attribute value when grouped by one, step edges from the instances'
+  dependencies, waves, columns, and `stepImpacts` (each step 50% faster, rescheduled) and `stepTotals` for other runs.
 - `src/core/api.ts` — `window.resourceGraph` and the prototype's `window.ResourceManager` names, as pure functions.
 - `src/ui/graph-view.ts` — sigma.js 4 on graphology. A fixed custom bounding box (doubled when outgrown, with the camera
   corrected) keeps the picture from rescaling; "Follow" refits the camera as the graph grows and turns off when the

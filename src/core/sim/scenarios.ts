@@ -66,6 +66,23 @@ export const cloudDeployment: Scenario = {
     return ({ Database: 3, Compute: 2.5, Network: 1.5, ResourceGroup: 0.6, Endpoint: 0.4, Secret: 0.3 } as Record<string, number>)[r.type] ?? 1;
   },
   callLabel: (r) => `PUT /${r.type.toLowerCase()}s/${r.label}`,
+  steps: {
+    Tenant: { collection: "Accounts", operation: "getTenant" },
+    Subscription: { collection: "Accounts", operation: "listSubscriptions" },
+    ResourceGroup: { collection: "Resource groups", operation: "deployResourceGroup" },
+    Network: { collection: "Networking", operation: "deployNetwork" },
+    Subnet: { collection: "Networking", operation: "deploySubnet" },
+    Compute: { collection: "Services", operation: "deployVm" },
+    Disk: { collection: "Services", operation: "attachDisk" },
+    Database: { collection: "Services", operation: "deployDatabase" },
+    Storage: { collection: "Services", operation: "deployStorage" },
+    Queue: { collection: "Services", operation: "deployQueue" },
+    Cache: { collection: "Services", operation: "deployCache" },
+    API: { collection: "APIs", operation: "deployApi" },
+    Endpoint: { collection: "APIs", operation: "addEndpoint" },
+    KeyVault: { collection: "Secrets", operation: "deployKeyVault" },
+    Secret: { collection: "Secrets", operation: "setSecret" },
+  },
 };
 
 /** A web crawler: pages link to pages (many links lead to pages already seen: dependency edges) and to assets. */
@@ -98,6 +115,13 @@ export const webCrawler: Scenario = {
   },
   latencyFactor: (r) => ({ External: 3, Image: 0.6, Script: 0.5, Stylesheet: 0.4 } as Record<string, number>)[r.type] ?? 1,
   callLabel: (r) => `GET ${r.label}`,
+  steps: {
+    Page: { collection: "Pages", operation: "fetchPage" },
+    Image: { collection: "Assets", operation: "fetchImage" },
+    Script: { collection: "Assets", operation: "fetchScript" },
+    Stylesheet: { collection: "Assets", operation: "fetchStylesheet" },
+    External: { collection: "External links", operation: "checkLink" },
+  },
 };
 
 const SYLLABLES = ["re", "act", "lo", "dash", "ex", "press", "zod", "vi", "te", "es", "chalk", "de", "bug", "semver", "glob", "yaml", "rx", "mime", "uuid", "qs", "cors", "ws", "pino", "ky", "nano", "id", "fast", "json", "path", "ini"];
@@ -134,6 +158,13 @@ export const packageResolver: Scenario = {
   },
   latencyFactor: (r) => (r.type === "NativePackage" ? 6 : 1),
   callLabel: (r) => (r.type === "Workspace" ? "read package.json" : `GET registry/${r.id.slice(4)}`),
+  steps: {
+    Workspace: { collection: "Workspace", operation: "readManifest" },
+    Package: { collection: "Packages", operation: "resolvePackage" },
+    DevPackage: { collection: "Packages", operation: "resolveDevPackage" },
+    PeerPackage: { collection: "Packages", operation: "resolvePeerPackage" },
+    NativePackage: { collection: "Native builds", operation: "buildNative" },
+  },
 };
 
 export const SCENARIOS: readonly Scenario[] = [caseManagement, cloudDeployment, webCrawler, packageResolver];

@@ -27,7 +27,8 @@ interface Base {
  * A call (an HTTP request, a query, a job) started. `resource` is what it resolves; `parent` is the resource whose work
  * started it. Version 2: `resources` lists every resource a batch call creates (`resource` is then the first);
  * `operation` names what the call does ("createUser"), `collection` the group it belongs to ("Users"), and `step` the
- * id of the run's step (`step.started`) that made it.
+ * id of the run's step (`step.started`) that made it. `attrs` are the call's own attributes ({"caseType": "Complaint"}),
+ * which the steps view can group by.
  */
 export interface CallStarted extends Base {
   event: "call.started";
@@ -39,7 +40,13 @@ export interface CallStarted extends Base {
   operation?: string;
   collection?: string;
   step?: string;
+  attrs?: Record<string, string>;
 }
+
+/** At most this many attributes per call; longer keys and values are refused or cut. */
+export const MAX_ATTRS = 20;
+const MAX_ATTR_KEY = 60;
+const MAX_ATTR_VALUE = 200;
 /**
  * Version 2. A step of the run began: a named piece of the script ("Create users") that makes calls and may hold other
  * steps. `parent` is the step it runs in, so steps nest; `operation` and `collection` mean the same as on a call.
@@ -277,6 +284,20 @@ export function parseEvent(input: unknown, now: () => number = Date.now): ParseR
     event.resources = ids;
     if (fields.resource === undefined) event.resource = ids[0];
     else if (!ids.includes(fields.resource)) ids.unshift(fields.resource);
+  }
+  if (name === "call.started" && o.attrs !== undefined && o.attrs !== null) {
+    if (typeof o.attrs !== "object" || Array.isArray(o.attrs)) return { ok: false, error: `"attrs" must be an object` };
+    const entries = Object.entries(o.attrs as Record<string, unknown>);
+    if (entries.length > MAX_ATTRS) return { ok: false, error: `"attrs" holds at most ${MAX_ATTRS} attributes` };
+    const attrs: Record<string, string> = {};
+    for (const [key, raw] of entries) {
+      if (!key || key.length > MAX_ATTR_KEY) return { ok: false, error: `an attribute name must be 1 to ${MAX_ATTR_KEY} characters` };
+      if (raw === null || raw === undefined || raw === "") continue;
+      if (typeof raw === "boolean" || (typeof raw === "number" && Number.isFinite(raw))) attrs[key] = String(raw);
+      else if (typeof raw === "string") attrs[key] = raw.slice(0, MAX_ATTR_VALUE);
+      else return { ok: false, error: `attribute "${key.slice(0, MAX_ATTR_KEY)}" must be text, a number or true/false` };
+    }
+    if (Object.keys(attrs).length) event.attrs = attrs;
   }
   if (name === "run.info") {
     if (o.source !== undefined) {

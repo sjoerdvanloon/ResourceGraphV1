@@ -43,7 +43,7 @@ async function seed(rec: Scope, api: ReturnType<typeof fakeApi>) {
       m.batch("Membership", ["member:user-1>group-1", "member:user-2>group-1"], () => api.create("members"), { dependsOn: ["user-1", "user-2", "group-1"], parent: "group-1" }),
     );
   });
-  await rec.create("Case", "case-1", () => api.create("case-1"), { dependsOn: ["group-1", "user-3"], operation: "createCase", collection: "Cases" });
+  await rec.create("Case", "case-1", () => api.create("case-1"), { dependsOn: ["group-1", "user-3"], operation: "createCase", collection: "Cases", attrs: { caseType: "Complaint" } });
 }
 
 test("recorder: writes version-2 events that Resource Graph reads back as a timed run with steps", async () => {
@@ -85,7 +85,7 @@ test("recorder: writes version-2 events that Resource Graph reads back as a time
     assert.equal(batch?.operation, "addMembers");
     assert.equal(batch?.step, "s3");
     const caseCall = store.calls.get(store.resources.get("case-1")?.calls[0] ?? "");
-    assert.deepEqual([caseCall?.operation, caseCall?.collection, caseCall?.step], ["createCase", "Cases", undefined]);
+    assert.deepEqual([caseCall?.operation, caseCall?.collection, caseCall?.step, caseCall?.attrs], ["createCase", "Cases", undefined, { caseType: "Complaint" }]);
 
     // Dependencies: the membership batch was ready only after its user and group calls ended.
     const member = store.resources.get("member:user-1>group-1");
