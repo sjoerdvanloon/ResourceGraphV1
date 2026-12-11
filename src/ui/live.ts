@@ -72,6 +72,13 @@ export class LiveConnection {
         this.#sse = sse;
         sse.addEventListener("open", () => h.status("open", `Connected (server-sent events) to ${url}.`));
         sse.addEventListener("message", (e) => onMessage(e.data));
+        // The recorder sends `event: end` when its run is over: stop here instead of letting the browser retry.
+        sse.addEventListener("end", () => {
+          if (this.#sse !== sse) return;
+          this.#sse = null;
+          sse.close();
+          h.status("closed", "The run ended; the stream is closed.");
+        });
         sse.addEventListener("error", () => {
           if (this.#sse !== sse) return;
           // EventSource retries by itself while CONNECTING; CLOSED means it gave up (wrong address, CORS, not text/event-stream).

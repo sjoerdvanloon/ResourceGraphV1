@@ -33,10 +33,12 @@ setTimeout(() => resourceGraph.succeed("db-main"), 2000);   // done</code></pre>
 
     <h2>2. Raw events</h2>
     <pre><code>resourceGraph.emit([
+  { event: "step.started", step: "s1", operation: "checkApi", collection: "Setup" },
   { event: "resource.discovered", id: "api", type: "API" },
-  { event: "call.started", call: "c1", resource: "api", label: "GET /api/health" },
+  { event: "call.started", call: "c1", resource: "api", label: "GET /api/health", operation: "checkApi", collection: "Setup", step: "s1" },
   { event: "call.retried", call: "c1", attempt: 2, error: "timeout" },
   { event: "call.succeeded", call: "c1" },
+  { event: "step.ended", step: "s1" },
   { event: "resource.discovered", id: "orders", type: "Endpoint", parent: "api", via: "c1" },
   { event: "edge.added", from: "orders", to: "db-main", kind: "depends" },
 ]);</code></pre>

@@ -19,12 +19,33 @@ export interface CallRecord {
   resources: string[];
   parent?: string;
   label?: string;
+  /** What the call does ("createUser"), its group ("Users") and the step that made it (version 2). */
+  operation?: string;
+  collection?: string;
+  step?: string;
   status: CallStatus;
   start: number;
   end?: number;
   /** One entry per attempt; a retry closes the previous attempt and opens a new one. */
   attempts: Attempt[];
   error?: string;
+}
+
+/** A step of the run (`step.started` / `step.ended`): a named piece of the script that made calls and held steps. */
+export interface StepRecord {
+  id: string;
+  operation?: string;
+  collection?: string;
+  parent?: string;
+  label?: string;
+  start: number;
+  end?: number;
+  status: CallStatus;
+  error?: string;
+  /** Steps started inside it, in order. */
+  steps: string[];
+  /** Calls it made directly, in order. */
+  calls: string[];
 }
 
 export interface ResourceRecord {
@@ -102,6 +123,7 @@ export class GraphStore {
   readonly resources = new Map<string, ResourceRecord>();
   readonly calls = new Map<string, CallRecord>();
   readonly edges = new Map<string, EdgeRecord>();
+  readonly steps = new Map<string, StepRecord>();
   /** Every applied event in order, for export and for replaying the run later. */
   readonly log: GraphEvent[] = [];
   info: RunInfoState = {};
@@ -122,6 +144,7 @@ export class GraphStore {
     this.resources.clear();
     this.calls.clear();
     this.edges.clear();
+    this.steps.clear();
     this.log.length = 0;
     this.info = {};
     this.#layout.reset();
@@ -197,6 +220,37 @@ export class GraphStore {
         };
         break;
       }
+      case "step.started": {
+        if (this.steps.has(event.step)) {
+          s.ignored++;
+          break;
+        }
+        const step: StepRecord = {
+          id: event.step,
+          operation: event.operation,
+          collection: event.collection,
+          parent: event.parent,
+          label: event.label,
+          start: event.ts,
+          status: "running",
+          steps: [],
+          calls: [],
+        };
+        this.steps.set(step.id, step);
+        if (event.parent) this.steps.get(event.parent)?.steps.push(step.id);
+        break;
+      }
+      case "step.ended": {
+        const step = this.steps.get(event.step);
+        if (!step || step.end !== undefined) {
+          s.ignored++;
+          break;
+        }
+        step.end = event.ts;
+        step.status = event.error ? "failed" : "succeeded";
+        if (event.error) step.error = event.error;
+        break;
+      }
       case "call.started": {
         if (this.calls.has(event.call)) {
           s.ignored++;
@@ -213,6 +267,12 @@ export class GraphStore {
           start: event.ts,
           attempts: [{ start: event.ts }],
         };
+        if (event.operation) call.operation = event.operation;
+        if (event.collection) call.collection = event.collection;
+        if (event.step) {
+          call.step = event.step;
+          this.steps.get(event.step)?.calls.push(call.id);
+        }
         this.calls.set(call.id, call);
         s.callsStarted++;
         s.inFlight++;

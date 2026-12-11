@@ -16,7 +16,8 @@
     "test": "node --test --test-reporter=spec \"tests/**/*.test.ts\"",
     "check": "npm run typecheck && npm run lint && node scripts/run-tests-strict.mjs && npm run build",
     "settings:check": "node scripts/check-settings.mjs",
-    "sample": "node scripts/make-sample.mjs"
+    "sample": "node scripts/make-sample.mjs",
+    "recorder": "node scripts/build-recorder.mjs"
   },
   "dependencies": {
     "@sjoerdvanloon/ui": "file:vendor/sjoerdvanloon-ui-0.19.0.tgz",

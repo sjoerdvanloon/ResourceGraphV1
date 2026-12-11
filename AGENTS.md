@@ -13,6 +13,7 @@ Successor of the owner's Vue prototype [resource_state_vis](https://github.com/s
 | `npm run check` | The gate: typecheck, lint, tests (fails on skipped or todo tests), settings check, build |
 | `npm run build` | `dist/` plus `dist/version.json` |
 | `npm run sample` | Rewrites `public/examples/sample.ndjson`; `tests/sample.test.ts` fails when it is out of date |
+| `npm run recorder` | Builds `public/recorder.mjs` from `recorder/recorder.ts`; `tests/recorder.test.ts` fails when it is out of date |
 
 GitHub Actions is off for the owner's repos: `npm run check` is the gate. `.github/workflows/secrets.yml` (gitleaks)
 and `.github/dependabot.yml` are there for when Actions is back on.
@@ -55,6 +56,10 @@ Shared modules and practices: see [ArchitectureV1](https://github.com/sjoerdvanl
   tables); `main.ts` recomputes the timeline at most once a second and the impact only while the timing tab is open.
 - `src/ui/details.ts` (node details, calls and attempts on a timeline), `src/ui/live.ts` (WebSocket / SSE),
   `src/main.ts` (wiring, frame loop, panels), `src/style.css`.
+- `recorder/recorder.ts` — the recorder for real scripts (no dependencies, no imports from `src/`): `create`, `batch`,
+  nested `step`s, a concurrency limit, retries, file output and a server-sent-events server for the Live tab. Built
+  into `public/recorder.mjs` by `scripts/build-recorder.mjs` (Node strips the types). `GraphStore.steps` holds the
+  steps (`step.started` / `step.ended`); calls carry `operation`, `collection` and `step`.
 - `src/core/runs.ts` (run format, `RunStore`, `MemoryRunStore`, import/export, `compareRuns`),
   `src/ui/run-store-idb.ts` (`IndexedDbRunStore`) and `src/ui/runs-panel.ts` (the Runs tab).
 
@@ -122,7 +127,8 @@ until then):
   the canonical archive another app pins for a tagged version, never an untagged one.
 - Settings: none. A new one goes into `settings.json` and `.env.example` in the same change; values would live in
   Infisical (project `resourcegraph`). There is no `.infisical.yaml` because there is no Infisical project yet.
-- `npm run sample` after changing the simulator, then commit the new sample.
+- `npm run sample` after changing the simulator, then commit the new sample; `npm run recorder` after changing the
+  recorder, then commit `public/recorder.mjs`.
 
 ## Deploy
 
