@@ -55,6 +55,61 @@ Shared modules and practices: see [ArchitectureV1](https://github.com/sjoerdvanl
   tables); `main.ts` recomputes the timeline at most once a second and the impact only while the timing tab is open.
 - `src/ui/details.ts` (node details, calls and attempts on a timeline), `src/ui/live.ts` (WebSocket / SSE),
   `src/main.ts` (wiring, frame loop, panels), `src/style.css`.
+- `src/core/runs.ts` (run format, `RunStore`, `MemoryRunStore`, import/export, `compareRuns`),
+  `src/ui/run-store-idb.ts` (`IndexedDbRunStore`) and `src/ui/runs-panel.ts` (the Runs tab).
+
+## Runs and storage
+
+A run is `StoredRun`: `id`, `name`, `createdAt`, `source` (`simulated`, `replayed`, `live`, `recorded`), optional
+`scenario` and `settings`, a `summary` (resources, calls, failed, retries, makespan, concurrency, resources per kind),
+`eventCount` and `events` (event format version 2). Exported as `{ format: "resourcegraph.run", version: 1, run }`
+(`RUN_FORMAT_VERSION`); a change to that wrapper bumps it, and `parseRunFile` keeps reading the old one. Import also
+takes plain NDJSON (a recorder's file). Summaries are always recomputed from the events, never trusted.
+
+`main.ts` keeps a session per run and saves it through `RunStore` when it ends: a simulation finishes or is replaced,
+a log is loaded, a stream closes, the graph is cleared. Opening a saved run does not save it again.
+
+Today the only store is `IndexedDbRunStore` (database `resourcegraph`, object stores `runs` for the meta and `events`
+for the event lists, so the list never loads events). **Moving to PostgreSQL** (not built; the site stays static
+until then):
+
+- A small backend owns the database; the browser never holds database credentials. It serves
+  `GET /api/runs` (meta, newest first), `GET /api/runs/:id` (meta and events), `PUT /api/runs/:id`,
+  `PATCH /api/runs/:id` (`{ name }`) and `DELETE /api/runs/:id`, behind the central sign-in.
+- `HttpRunStore implements RunStore` calls those five routes; `main.ts` picks it instead of IndexedDB when the API is
+  configured. Nothing else changes. A one-off "upload my browser runs" copies `IndexedDbRunStore.list()/get()` to it.
+- Tables:
+
+  ```sql
+  create table runs (
+    id uuid primary key,
+    name text not null check (length(name) between 1 and 120),
+    created_at timestamptz not null,
+    source text not null check (source in ('simulated', 'replayed', 'live', 'recorded')),
+    scenario text,
+    settings jsonb,
+    summary jsonb not null,           -- recomputed by the server from the events on write
+    event_count integer not null,
+    run_format integer not null default 1,
+    owner text not null               -- the signed-in person
+  );
+  create table run_events (
+    run_id uuid not null references runs (id) on delete cascade,
+    seq integer not null,             -- order within the run
+    ts double precision not null,
+    event text not null,              -- call.started, resource.ready, ...
+    body jsonb not null,              -- the whole event, event format version 2
+    primary key (run_id, seq)
+  );
+  create index run_events_by_event on run_events (run_id, event);
+  ```
+
+- Which events are stored: all of them, as the run produced them (including `run.info`, `resource.ready` and
+  retries), so a run can be replayed and re-analysed with a later version of `src/core/timing.ts`. Derived numbers
+  (the timeline, the critical path, the impact ranking) are not stored; the summary is a cache for the list.
+- Comparing runs across people or machines then becomes a query over `runs.summary` plus `compareRuns` on two
+  fetched runs. A per-call table (kind, queued, ready, start, end) can be added later as a materialised view if
+  cross-run statistics need SQL.
 
 ## Rules for changes
 

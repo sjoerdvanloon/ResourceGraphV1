@@ -4,7 +4,7 @@ import { themeStyles } from "@sjoerdvanloon/ui/themes";
 import type { SjRange, SjStat, SjSwitch, SjTabs, SjToggleGroup } from "@sjoerdvanloon/ui";
 import "./style.css";
 import { createApi, HELP } from "./core/api.ts";
-import { RESOURCE_STATES, type GraphEvent, type ResourceState } from "./core/events.ts";
+import { RESOURCE_STATES, type GraphEvent, type ResourceState, type RunSource } from "./core/events.ts";
 import { parseNdjson, sortByTime, toNdjson, type LineError } from "./core/ndjson.ts";
 import { Replay, SPEEDS, type Step } from "./core/replay.ts";
 import { DEFAULT_SETTINGS, Simulation, type Scenario, type ScenarioParam, type SimSettings } from "./core/sim/engine.ts";
@@ -15,6 +15,9 @@ import { byId, duration, el, number, STATE_LABELS } from "./ui/dom.ts";
 import { GraphView, type Palette } from "./ui/graph-view.ts";
 import { HierarchyView } from "./ui/hierarchy-view.ts";
 import { renderTiming } from "./ui/timing-panel.ts";
+import { IndexedDbRunStore } from "./ui/run-store-idb.ts";
+import { RunsPanel } from "./ui/runs-panel.ts";
+import { makeRun, MemoryRunStore, parseRunFile, type RunStore, type StoredRun } from "./core/runs.ts";
 import { Waterfall } from "./ui/waterfall.ts";
 import { buildTimeline, criticalPath, impact, kindStats, type PathStep, type Timeline } from "./core/timing.ts";
 import { LiveConnection } from "./ui/live.ts";
@@ -63,7 +66,7 @@ const hierarchy = new HierarchyView(hierarchyBox, store, readPalette(), { onSele
 
 // ---------------------------------------------------------------- views
 
-type ViewName = "large" | "hierarchy" | "waterfall" | "timing";
+type ViewName = "large" | "hierarchy" | "waterfall" | "timing" | "runs";
 let activeView: ViewName = "large";
 const viewTabs = byId<SjTabs>("view-tabs");
 viewTabs.label = "View";
@@ -73,6 +76,7 @@ viewTabs.items = [
   { value: "hierarchy", label: "Hierarchy" },
   { value: "waterfall", label: "Waterfall" },
   { value: "timing", label: "Timing" },
+  { value: "runs", label: "Runs" },
 ];
 viewTabs.value = activeView;
 viewTabs.addEventListener("tab-change", (event) => showView(event.detail.value as ViewName));
@@ -85,6 +89,8 @@ function showView(name: ViewName): void {
   hierarchyBox.hidden = name !== "hierarchy";
   waterfallBox.hidden = name !== "waterfall";
   byId("timing").hidden = name !== "timing";
+  byId("runs").hidden = name !== "runs";
+  byId("graph-empty").hidden = name === "runs" || store.stats.resources > 0;
   byId("hierarchy-tools").hidden = name !== "hierarchy";
   byId("waterfall-tools").hidden = name !== "waterfall";
   for (const node of document.querySelectorAll<HTMLElement>(".graph-only")) node.hidden = !graphs;
@@ -95,6 +101,7 @@ function showView(name: ViewName): void {
     hierarchy.update(true);
     updateCollapse();
   } else if (name === "large") view.refresh();
+  else if (name === "runs") void runsPanel.refresh();
   else updateTiming(true);
 }
 
@@ -223,7 +230,110 @@ const live = new LiveConnection({
     const connected = status === "open" || status === "connecting";
     byId<HTMLButtonElement>("live-connect").disabled = connected;
     byId<HTMLButtonElement>("live-disconnect").disabled = !connected;
+    if (!connected && session?.source === "live") void saveSession();
   },
+});
+
+// ---------------------------------------------------------------- runs
+
+const runStore: RunStore = IndexedDbRunStore.available() ? new IndexedDbRunStore() : new MemoryRunStore();
+const runsPanel = new RunsPanel(runStore, { open: (run) => openRun(run), status: (text) => runsStatus(text) });
+
+/** The run being built now; it is saved when it ends (a simulation finishes, a stream closes, a log is loaded). */
+interface Session {
+  id: string;
+  source: RunSource;
+  name: string;
+  scenario?: string;
+  settings?: Record<string, number>;
+  /** A loaded log's own events (the store only has what has been played so far). */
+  events?: GraphEvent[];
+  saved: boolean;
+}
+let session: Session | null = null;
+
+function runsStatus(text: string): void {
+  byId("runs-status").textContent = text;
+}
+
+function newRunId(): string {
+  return crypto.randomUUID ? crypto.randomUUID() : `run-${Date.now().toString(36)}`;
+}
+
+function beginSession(s: Omit<Session, "id" | "saved">): void {
+  session = { ...s, id: newRunId(), saved: false };
+}
+
+/** Saves (or updates) the current run. */
+async function saveSession(): Promise<void> {
+  const s = session;
+  if (!s) return;
+  const events = s.events ?? store.log;
+  if (!events.length) return;
+  s.saved = true;
+  try {
+    const run = makeRun({ id: s.id, name: s.name, source: s.source, events: [...events], scenario: s.scenario, settings: s.settings });
+    await runStore.put(run);
+    runsStatus(`Saved "${run.name}".`);
+    if (activeView === "runs") await runsPanel.refresh();
+  } catch (error) {
+    s.saved = false;
+    runsStatus(`The run could not be saved: ${(error as Error).message}`);
+  }
+}
+
+/** Ends the current run, saving it first if it was not saved yet (a simulation stopped halfway, for example). */
+function finishSession(): void {
+  if (session && !session.saved) {
+    if (session.source === "simulated" && sim && !sim.done) session.name += " (stopped)";
+    void saveSession();
+  }
+  session = null;
+}
+
+function simulationName(scenario: Scenario, settings: SimSettings, params: Record<string, number>): string {
+  const changed = (scenario.params ?? [])
+    .filter((p) => params[p.key] !== undefined && params[p.key] !== p.value)
+    .map((p) => `${p.label.replace(/ \(.*\)$/, "").toLowerCase()} ${number(params[p.key])}`);
+  const parts = [...changed.slice(0, 4), `concurrency ${settings.concurrency}`];
+  if (settings.seed !== 1) parts.push(`seed ${settings.seed}`);
+  return `${scenario.name}: ${parts.join(", ")}`;
+}
+
+/** Shows a saved run: loads it into the player at its end, ready to replay, and opens the timing tab. */
+function openRun(run: StoredRun): void {
+  loadLog(sortByTime([...run.events]), [], run.name, { run });
+  if (replay) applyStep(replay.seek(replay.end));
+  setReplayPlaying(false);
+  updateReplayStatus();
+  runsStatus(`Opened "${run.name}".`);
+  showView("timing");
+}
+
+byId("run-save").addEventListener("click", () => {
+  if (!store.log.length) {
+    runsStatus("The graph is empty: run a simulation, load a log or connect to a stream first.");
+    return;
+  }
+  if (!session) beginSession({ source: store.info.source ?? "live", name: store.info.name ?? `Graph of ${new Date().toLocaleString()}` });
+  if (session) session.saved = false;
+  void saveSession();
+});
+
+byId<HTMLInputElement>("run-import").addEventListener("change", async (event) => {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = "";
+  if (!file) return;
+  const result = parseRunFile(await file.text(), file.name);
+  if (!result.ok) {
+    runsStatus(`${file.name}: ${result.error}.`);
+    return;
+  }
+  await runStore.put(result.run);
+  await runsPanel.refresh();
+  openRun(result.run);
+  runsStatus(`Imported "${result.run.name}": ${number(result.run.eventCount)} events${result.errors.length ? `, ${result.errors.length} line(s) skipped` : ""}.`);
 });
 
 function apply(events: readonly GraphEvent[]): void {
@@ -278,6 +388,7 @@ function frame(now: number): void {
     if (sim.done) {
       simRunning = false;
       updateSimButtons();
+      if (session?.source === "simulated" && !session.saved) void saveSession();
     }
   }
   if (replay && replayPlaying && !scrubbing) {
@@ -324,7 +435,7 @@ function updateUi(): void {
   statFailed.setAttribute("note", `${number(s.retries)} retries`);
   const tp = store.throughput();
   statThroughput.setAttribute("value", tp >= 100 ? String(Math.round(tp)) : tp.toFixed(1));
-  byId("graph-empty").hidden = s.resources > 0;
+  byId("graph-empty").hidden = s.resources > 0 || activeView === "runs";
   updateFilters();
   if (activeView === "hierarchy") updateCollapse();
   if (detailsDirty) {
@@ -448,6 +559,7 @@ graphBox.addEventListener("follow-change", () => {
 byId("fit").addEventListener("click", () => (activeView === "hierarchy" ? hierarchy.fit() : view.fit(true)));
 byId("clear").addEventListener("click", () => {
   stopSimulation();
+  finishSession();
   setReplayPlaying(false);
   replay = null;
   byId("player").hidden = true;
@@ -658,8 +770,16 @@ function setParam(key: string, value: number): void {
 function startSimulation(overrides: Partial<SimSettings> = {}): void {
   const scenario = SCENARIOS.find((s) => s.id === scenarioId) ?? SCENARIOS[0];
   setReplayPlaying(false);
+  finishSession();
   clearAll();
-  sim = new Simulation(scenario, { ...readSettings(), ...overrides }, Date.now(), readParams());
+  const params = readParams();
+  sim = new Simulation(scenario, { ...readSettings(), ...overrides }, Date.now(), params);
+  beginSession({
+    source: "simulated",
+    name: simulationName(scenario, sim.settings, params),
+    scenario: scenario.id,
+    settings: { ...sim.settings, ...sim.params },
+  });
   showSettings(sim.settings);
   simClock = 0;
   simRunning = true;
@@ -704,6 +824,7 @@ byId("sim-instant").addEventListener("click", () => {
   simClock = sim.now;
   simRunning = false;
   updateSimButtons();
+  if (session?.source === "simulated" && !session.saved) void saveSession();
 });
 
 // ---------------------------------------------------------------- replay
@@ -720,7 +841,8 @@ speedToggle.addEventListener("selection-change", (event) => {
   if (value) replaySpeed = Number(value.slice(1).replace("_", "."));
 });
 
-function loadLog(events: GraphEvent[], errors: LineError[], what: string): void {
+/** `run`: an opened saved run (not saved again); `save: false`: replaying what is already in the graph. */
+function loadLog(events: GraphEvent[], errors: LineError[], what: string, options: { run?: StoredRun; save?: boolean } = {}): void {
   const status = byId("log-status");
   showErrors(byId("log-errors"), errors);
   if (!events.length) {
@@ -728,7 +850,16 @@ function loadLog(events: GraphEvent[], errors: LineError[], what: string): void 
     return;
   }
   stopSimulation();
+  const keep = options.save === false ? session : null;
+  finishSession();
   clearAll();
+  if (options.run) session = { id: options.run.id, source: options.run.source, name: options.run.name, events, saved: true };
+  else if (keep) session = keep;
+  else {
+    const info = events.find((e) => e.event === "run.info");
+    beginSession({ source: "replayed", name: info?.event === "run.info" && info.name ? `${info.name} (${what})` : what, events });
+    void saveSession();
+  }
   replay = new Replay(events);
   scrubber.min = 0;
   scrubber.max = Math.max(1, replay.duration);
@@ -780,7 +911,7 @@ byId("log-current").addEventListener("click", () => {
     byId("log-status").textContent = "The graph is empty: run a simulation or load a log first.";
     return;
   }
-  loadLog(sortByTime([...store.log]), [], "Current graph");
+  loadLog(sortByTime([...store.log]), [], "Current graph", { save: false });
 });
 byId("replay-play").addEventListener("click", () => {
   if (!replay) return;
@@ -820,7 +951,18 @@ byId("live-connect").addEventListener("click", () => {
   if (byId<SjSwitch>("live-clear").checked) {
     stopSimulation();
     setReplayPlaying(false);
+    finishSession();
     clearAll();
+  }
+  let host = url;
+  try {
+    host = new URL(url).host || url;
+  } catch {
+    // Not a full address; LiveConnection says why.
+  }
+  if (!session || session.source !== "live") {
+    finishSession();
+    beginSession({ source: "live", name: `Live from ${host} at ${new Date().toLocaleTimeString()}` });
   }
   showErrors(byId("live-errors"), []);
   live.connect(url);

@@ -176,6 +176,7 @@ code {
 }
 
 input[type="number"],
+input[type="text"],
 input[type="url"],
 textarea {
   font: inherit;
@@ -540,6 +541,38 @@ button.small {
 
 .table .reference td {
   color: var(--sj-muted);
+}
+
+.runs-table td {
+  vertical-align: top;
+}
+
+.runs-table .hint {
+  margin: 2px 0 0;
+  font-size: 0.76rem;
+}
+
+.row-actions {
+  display: flex;
+  gap: 4px;
+  justify-content: flex-end;
+}
+
+.row-actions button {
+  padding: 2px 8px;
+  font-size: 0.8rem;
+}
+
+.rename {
+  width: 100%;
+  min-width: 12rem;
+}
+
+.path-list {
+  margin: 0;
+  padding-left: 1.2rem;
+  font-size: 0.85rem;
+  line-height: 1.5;
 }
 
 .graph.pointing {
