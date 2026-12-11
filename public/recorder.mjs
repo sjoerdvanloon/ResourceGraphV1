@@ -170,7 +170,7 @@ export function createRecorder(options                 )           {
     };
   }
 
-  emit({ event: "run.info", name: options.run.trim().slice(0, 120), source: "recorded", concurrency: Number.isFinite(limit) ? limit : undefined });
+  emit({ ...options.info, event: "run.info", name: options.run.trim().slice(0, 120), source: "recorded", concurrency: Number.isFinite(limit) ? limit : undefined });
 
   let server                    = null;
   let ready                              = Promise.resolve(undefined);
@@ -229,8 +229,17 @@ export function createRecorder(options                 )           {
   const root = scope(null);
   return {
     ...root,
-    events,
-    ready,
+  events,
+  ready,
+    record(event) {
+      if (!event || typeof event.event !== "string" || !event.event) throw new Error('record needs an "event" name');
+      if (closed) throw new Error("The recorder is closed");
+      // The recorder stamps the version and the time itself.
+      const rest                          = { ...event };
+      delete rest.ts;
+      delete rest.v;
+      emit(rest);
+    },
     async close() {
       if (closed) return;
       closed = true;
