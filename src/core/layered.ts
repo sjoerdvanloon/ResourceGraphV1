@@ -74,7 +74,7 @@ export interface LayeredOptions {
   layerGap?: number;
 }
 
-const STATE_ORDER: ResourceState[] = ["failed", "in_progress", "pending", "done"];
+const STATE_ORDER: ResourceState[] = ["failed", "deleting", "in_progress", "pending", "done", "deleted"];
 
 export function collapsedId(kind: string): string {
   return `kind:${kind}`;
@@ -199,7 +199,7 @@ export function layeredLayout(
           y: 0,
           layer,
           count: 0,
-          states: { pending: 0, in_progress: 0, done: 0, failed: 0 },
+          states: { pending: 0, in_progress: 0, done: 0, failed: 0, deleting: 0, deleted: 0 },
         };
         nodes.set(key, group);
         order.set(key, order.get(n.id) as number);

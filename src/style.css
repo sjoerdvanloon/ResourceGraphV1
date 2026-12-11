@@ -6,6 +6,8 @@ body {
   --rg-in_progress: var(--sj-info, #5b8fd6);
   --rg-done: var(--sj-good, #4e9a6a);
   --rg-failed: var(--sj-bad, #d0614b);
+  --rg-deleting: #a873d0;
+  --rg-deleted: #747474;
   --rg-edge: var(--sj-muted, #888);
   --rg-depends: var(--sj-focus, #a8c9b8);
   --rg-faded: color-mix(in srgb, var(--sj-line, #888) 55%, transparent);
@@ -398,6 +400,14 @@ button.small {
   background: var(--rg-done);
 }
 
+.dot.deleting {
+  background: var(--rg-deleting);
+}
+
+.dot.deleted {
+  background: var(--rg-deleted);
+}
+
 .dot.failed {
   background: var(--rg-failed);
 }
@@ -634,6 +644,16 @@ button.small {
 .chip.state-done {
   background: var(--sj-good-surface);
   color: var(--sj-good-ink);
+}
+
+.chip.state-deleting {
+  background: color-mix(in srgb, var(--rg-deleting) 22%, var(--sj-surface));
+  color: var(--sj-ink);
+}
+
+.chip.state-deleted {
+  background: var(--sj-muted-surface, var(--sj-surface));
+  color: var(--sj-muted);
 }
 
 .chip.state-failed {

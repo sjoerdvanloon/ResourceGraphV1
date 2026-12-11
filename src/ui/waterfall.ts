@@ -214,7 +214,8 @@ export class Waterfall {
         ctx.fillStyle = withAlpha(p.states.pending, 0.45);
         ctx.fillRect(xr, mid - 3, xs - xr, 6);
       }
-      const state = t.status === "succeeded" ? "done" : t.status === "failed" ? "failed" : "in_progress";
+      const deleting = this.#store.calls.get(t.id)?.action === "delete";
+      const state = t.status === "succeeded" ? (deleting ? "deleted" : "done") : t.status === "failed" ? "failed" : deleting ? "deleting" : "in_progress";
       ctx.fillStyle = p.states[state];
       ctx.fillRect(xs, mid - 5, xe - xs, 10);
       const attempts = this.#store.calls.get(t.id)?.attempts ?? [];

@@ -38,8 +38,8 @@ untouched. Static site, no server, no accounts, no secrets.
   simulated history of ten pipelines (`seedHistory`; localStorage `resourcegraph.arrange.seeded`).
 - Import and export: one JSON file `{ format: "resourcegraph.arrange", version: 1, arrangements, blocks }`
   (`parseArrangeFile` checks untrusted input and trims every string).
-- The request/result contract with a calling system is `contract.ts` (version 1, JSON Schemas in `public/schemas/`,
-  written by `npm run schemas`). A change to it is a new version, never an edit of version 1. Names are deterministic;
+- The request/result contract with a calling system is `contract.ts` (version 2 with `action` arrange or destroy; version 1 is still read as arrange; JSON Schemas in `public/schemas/`,
+  written by `npm run schemas`). A change to it is a new version, never an edit of a published version. Names are deterministic;
   with a request's `Naming` they are unique per run (`uniqueName`: per-test items get the run tag, shared items the
   pipeline). Every arrange run reports each settled item as an `arrange.item` event (final name, external id, action),
   so a result can always be rebuilt from the events (`resultFromEvents`).
@@ -58,7 +58,7 @@ untouched. Static site, no server, no accounts, no secrets.
 | `npm run build` | `dist/` plus `dist/version.json` |
 | `npm run sample` | Rewrites `public/examples/sample.ndjson`; `tests/sample.test.ts` fails when it is out of date |
 | `npm run recorder` | Builds `public/recorder.mjs`, `arrange.mjs`, `arrange-contract.mjs` and `arrange-blueprint.mjs` (`MODULES` in `scripts/build-recorder.mjs`); `tests/recorder.test.ts` and `tests/arrange-runner.test.ts` fail when they are out of date |
-| `npm run schemas` | Writes `public/schemas/arrange-request.v1.json` and `arrange-result.v1.json` from `contract.ts`; `tests/arrange-contract.test.ts` fails when they are out of date |
+| `npm run schemas` | Writes `public/schemas/arrange-request.v2.json` and `arrange-result.v2.json` (the v1 files stay as published) from `contract.ts`; `tests/arrange-contract.test.ts` fails when they are out of date |
 
 GitHub Actions is off for the owner's repos: `npm run check` is the gate. `.github/workflows/secrets.yml` (gitleaks)
 and `.github/dependabot.yml` are there for when Actions is back on.
@@ -102,7 +102,9 @@ Shared modules and practices: see [ArchitectureV1](https://github.com/sjoerdvanl
   `simulate.ts` turns a blueprint into a scenario for the engine (one step per node: type and operation are the node
   id, the label is the node's label; call attrs `node`, `wave`, `action`, `kind`), keeps the simulated environment per
   pipeline and suite, reports believable tests (`test.ended`), and replays a recorded run exactly (`exact` scenarios:
-  no spread, no slow tail). `examples.ts` holds the case-management examples and the simulated history.
+  no spread, no slow tail). `examples.ts` holds the case-management examples and the simulated history. `destroy.ts`
+  (`simulateDestroy`) simulates a destroy run: it starts from the arrange run's graph (every resource `done`) and
+  deletes in `planDestroy`'s waves with slots, latency per kind, failures and retries (deleting, then deleted).
 - `src/core/api.ts` — `window.resourceGraph` and the prototype's `window.ResourceManager` names, as pure functions.
 - `src/ui/graph-view.ts` — sigma.js 4 on graphology. A fixed custom bounding box (doubled when outgrown, with the camera
   corrected) keeps the picture from rescaling; "Follow" refits the camera as the graph grows and turns off when the
@@ -130,6 +132,9 @@ Shared modules and practices: see [ArchitectureV1](https://github.com/sjoerdvanl
   recorder, one step per node and one call per item or batch (`attrs` node, kind, wave, like the simulator), reports
   each item as `arrange.item` and returns `{ result, events, testEnded, teardown, close }`. No DOM, no browser APIs,
   no dependencies: the later service's workers run it unchanged. The build rewrites its imports to the built files.
+  A destroy request (`action: "destroy"`) goes to `runDestroy`: it plans with `planDestroy` (`options.previous` finds
+  the earlier run's result for `target.runId`), calls each kind's `delete` deepest first, wave by wave, with
+  `action: "delete"` on the recorder's calls, and reports each item as `deleted` or `failed`.
   `tests/arrange-runner.test.ts` runs it against a simulated API that refuses duplicate names.
 - `src/core/runs.ts` (run format, `RunStore`, `MemoryRunStore`, import/export, `compareRuns`),
   `src/ui/run-store-idb.ts` (`IndexedDbRunStore`) and `src/ui/runs-panel.ts` (the Runs tab: the steps × runs matrix

@@ -10,7 +10,7 @@
 //   ...the tests...
 //   await run.teardown();                                     // deletes what the blueprint says to clean up
 import { decide, type Arrangement, type Block, type Entity, type PlannedItem } from "../src/core/arrange/blueprint.ts";
-import { parseArrangeRequest, planRequest, resultFromEvents, type ArrangeRequest, type ArrangeResult, type ResultResource } from "../src/core/arrange/contract.ts";
+import { parseArrangeRequest, planDestroy, planRequest, requestAction, resultFromEvents, type ArrangeRequest, type ArrangeResult, type ResultResource } from "../src/core/arrange/contract.ts";
 import { createRecorder, DependencyFailedError, type Recorder, type RecorderOptions } from "./recorder.ts";
 
 /** What an adapter gets for one item. Plain data, so an adapter in any language can take the same shape. */
@@ -56,6 +56,8 @@ export interface RunOptions extends Partial<Omit<RecorderOptions, "info" | "conc
   known?: readonly ResultResource[];
   /** The run id in the result; defaults to the request id with the start time. */
   runId?: string;
+  /** For a destroy with `target.runId`: that run's result (or a function that finds it). */
+  previous?: ArrangeResult | ((runId: string) => ArrangeResult | undefined);
 }
 
 export interface ArrangeRun {
@@ -86,6 +88,7 @@ export async function runArrangement(input: ArrangeRequest | unknown, adapters: 
   const parsed = parseArrangeRequest(input);
   if (!parsed.ok) throw new Error(`Not a valid arrange request: ${parsed.errors.join(" ")}`);
   const request = parsed.request;
+  if (requestAction(request) === "destroy") return runDestroy(request, adapters, options);
   const plan = planRequest(request, options.library ?? { arrangements: [], blocks: [] });
   if ("errors" in plan) throw new Error(`The request cannot be planned: ${plan.errors.join(" ")}`);
   const { arrangement, resolved, items, naming } = plan;
@@ -228,6 +231,88 @@ export async function runArrangement(input: ArrangeRequest | unknown, adapters: 
       }
       await close();
       result = { ...result, status: errors.length ? "failed" : "cleaned-up", errors: [...result.errors, ...errors] };
+      return result;
+    },
+    close,
+  };
+}
+
+/**
+ * A destroy: deletes what the target names through the adapters' `delete`, deepest first (actors and cases, then
+ * permissions and memberships, then case types, teams, groups and users), one wave at a time. Every resource starts as
+ * "done" in the event log and goes to deleting, then deleted (or stays failed, visibly).
+ */
+async function runDestroy(request: ArrangeRequest, adapters: Adapters, options: RunOptions): Promise<ArrangeRun> {
+  const previous = options.previous;
+  const find = (runId: string) => {
+    const found = typeof previous === "function" ? previous(runId) : previous && (previous.runId === runId || previous.requestId === runId) ? previous : undefined;
+    return found ? { result: found } : undefined;
+  };
+  const plan = planDestroy(request, options.library ?? { arrangements: [], blocks: [] }, find);
+  if ("errors" in plan) throw new Error(`The destroy cannot be planned: ${plan.errors.join(" ")}`);
+  const missing = [...new Set(plan.resources.map((r) => r.kind))].filter((k) => typeof adapters[k]?.delete !== "function");
+  if (missing.length) throw new Error(`No adapter with "delete" for ${missing.map((k) => `"${k}"`).join(", ")}.`);
+  const now = options.now ?? (() => Date.now());
+  const startedAt = new Date(now()).toISOString();
+  const runId = options.runId ?? `${request.requestId}-${Math.floor(now()).toString(36)}`;
+  const arrangement = plan.arrangement;
+  const rec: Recorder = createRecorder({
+    ...options,
+    run: options.run ?? `Destroy ${arrangement?.name ?? `${plan.resources.length} resources`} · request ${request.requestId}`,
+    concurrency: request.options?.concurrency ?? arrangement?.concurrency ?? 8,
+    retries: request.options?.retries ?? 0,
+    info: { action: "destroy", request: request.requestId, ...(arrangement ? { arrangement: arrangement.id, suite: arrangement.suite, revision: arrangement.revision } : {}) },
+  });
+  const targets = new Set(plan.resources.map((r) => r.key));
+  for (const r of plan.resources)
+    rec.record({ event: "resource.discovered", id: r.key, type: r.kind, label: r.name, parent: r.needs?.find((k) => targets.has(k)), state: "done" });
+  const naming = { run: "", pipeline: request.scope.pipeline };
+  for (const [w, wave] of plan.waves.entries()) {
+    const byKind = new Map<string, typeof wave>();
+    for (const r of wave) byKind.set(r.kind, [...(byKind.get(r.kind) ?? []), r]);
+    await Promise.allSettled(
+      [...byKind].map(([kind, list]) =>
+        rec.step(kind, `delete${kind}`, async (step) => {
+          await Promise.allSettled(
+            list.map(async (r) => {
+              const item: AdapterItem = { key: r.key, node: r.node ?? kind, kind, name: r.name ?? r.key, index: 0, attrs: {}, needs: [], environment: request.environment, pipeline: naming.pipeline, run: naming.run };
+              const node = r.node ? plan.resolved?.byId.get(r.node) : undefined;
+              try {
+                await step.create(kind, r.key, () => adapters[kind].delete!(r.externalId, item), {
+                  action: "delete",
+                  label: r.name,
+                  operation: `delete${kind}`,
+                  attrs: { node: r.node ?? kind, kind, wave: node?.wave ?? plan.waves.length - w },
+                });
+                rec.record({ event: "arrange.item", key: r.key, node: r.node ?? kind, kind, name: r.name ?? r.key, externalId: r.externalId, action: "deleted" });
+              } catch {
+                rec.record({ event: "arrange.item", key: r.key, node: r.node ?? kind, kind, name: r.name ?? r.key, externalId: r.externalId, action: "failed" });
+              }
+            }),
+          );
+        }),
+      ),
+    );
+  }
+  const result = resultFromEvents(
+    { requestId: request.requestId, runId, arrangement: arrangement ?? { id: "", name: `${plan.resources.length} resources`, revision: 0 }, startedAt, endedAt: new Date(now()).toISOString(), action: "destroy" },
+    plan.resolved,
+    rec.events as never,
+  );
+  let closed = false;
+  const close = async () => {
+    if (closed) return;
+    closed = true;
+    await rec.close();
+  };
+  return {
+    result,
+    events: rec.events,
+    testEnded(test, outcome, got) {
+      rec.record({ event: "test.ended", test, result: outcome, got });
+    },
+    async teardown() {
+      await close();
       return result;
     },
     close,

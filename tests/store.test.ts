@@ -21,7 +21,7 @@ test("a call takes a resource from pending through in progress to done", () => {
   assert.equal(db?.state, "done");
   assert.equal(db?.firstStart, 10);
   assert.equal(db?.lastEnd, 60);
-  assert.deepEqual(store.stats.byState, { pending: 0, in_progress: 0, done: 1, failed: 0 });
+  assert.deepEqual(store.stats.byState, { pending: 0, in_progress: 0, done: 1, failed: 0, deleting: 0, deleted: 0 });
   assert.equal(store.stats.inFlight, 0);
   assert.equal(store.stats.succeeded, 1);
 });

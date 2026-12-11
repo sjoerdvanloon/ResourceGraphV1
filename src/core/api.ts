@@ -45,7 +45,7 @@ export const HELP = `resourceGraph: send version-2 events to the graph.
   resourceGraph.retry("api", "timeout")        retries the resource's running call
   resourceGraph.succeed("api") / resourceGraph.fail("api", "500")
   resourceGraph.edge("api", "db", "depends")
-  resourceGraph.state("db", "done")            pending | in_progress | done | failed
+  resourceGraph.state("db", "done")            pending | in_progress | done | failed | deleting | deleted
   resourceGraph.simulate("cases", {users: 200, concurrency: 16})   cases | cloud | crawler | packages
   resourceGraph.stop(), resourceGraph.clear(), resourceGraph.log(), resourceGraph.stats()
 The old ResourceManager names work too: updateResource, startResourceCreation, completeResourceCreation, ...`;

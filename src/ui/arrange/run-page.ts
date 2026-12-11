@@ -14,7 +14,7 @@ import { badge } from "./arrangements-page.ts";
 
 const TESTS_SHOWN = 8;
 
-const RESULT_STATUS_LABELS: Record<ArrangeResult["status"], string> = { queued: "Queued", running: "Running", ready: "Ready", failed: "Failed", "cleaned-up": "Cleaned up" };
+const RESULT_STATUS_LABELS: Record<ArrangeResult["status"], string> = { queued: "Queued", running: "Running", ready: "Ready", failed: "Failed", "cleaned-up": "Cleaned up", destroyed: "Destroyed" };
 
 type Shown = { kind: "run"; run: StoredRun } | { kind: "plan"; request: ArrangeRequest; plan: RequestPlan } | { kind: "result"; result: ArrangeResult };
 

@@ -97,10 +97,11 @@ export function createRecorder(options                 )           {
       settle = (ok) => (ok ? resolve() : reject(new Error("failed")));
     });
     done.catch(() => undefined);
+    const deleting = opts.action === "delete";
     for (const id of list) {
       known.set(id, done);
-      emit({ event: "resource.discovered", id, type: kind, label: list.length === 1 ? opts.label : undefined, parent: opts.parent });
-      for (const dep of deps) if (dep !== id) emit({ event: "edge.added", from: id, to: dep, kind: "depends" });
+      if (!deleting) emit({ event: "resource.discovered", id, type: kind, label: list.length === 1 ? opts.label : undefined, parent: opts.parent });
+      for (const dep of deps) if (dep !== id && !deleting) emit({ event: "edge.added", from: id, to: dep, kind: "depends" });
     }
     for (const dep of deps) {
       const pending = known.get(dep);
@@ -127,6 +128,7 @@ export function createRecorder(options                 )           {
       collection: opts.collection ?? step?.collection,
       step: step?.id,
       attrs: opts.attrs && Object.keys(opts.attrs).length ? opts.attrs : undefined,
+      action: deleting ? "delete" : undefined,
     });
     const retries = Math.max(0, Math.floor(opts.retries ?? options.retries ?? 0));
     try {

@@ -22,9 +22,14 @@ import {
 
 export const REQUEST_FORMAT = "resourcegraph.arrange-request";
 export const RESULT_FORMAT = "resourcegraph.arrange-result";
-export const CONTRACT_VERSION = 1;
+/** Version 2 adds `action` (arrange or destroy) and `target`; version 1 files are still read, as arrange. */
+export const CONTRACT_VERSION = 2;
+export const READ_VERSIONS: readonly number[] = [1, 2];
 
-export const RESULT_STATUSES = ["queued", "running", "ready", "failed", "cleaned-up"] as const;
+export const REQUEST_ACTIONS = ["arrange", "destroy"] as const;
+export type RequestAction = (typeof REQUEST_ACTIONS)[number];
+
+export const RESULT_STATUSES = ["queued", "running", "ready", "failed", "cleaned-up", "destroyed"] as const;
 export type ResultStatus = (typeof RESULT_STATUSES)[number];
 export const CLEANUP_OPTIONS = ["blueprint", "keep", "delete"] as const;
 export type CleanupOption = (typeof CLEANUP_OPTIONS)[number];
@@ -32,12 +37,33 @@ export type CleanupOption = (typeof CLEANUP_OPTIONS)[number];
 /** Which arrangement: inline (with the blocks it uses), or by id and optionally revision from the service's store. */
 export type ArrangementSource = { inline: Arrangement; blocks?: Block[] } | { ref: { id: string; revision?: number } };
 
+/** One resource a destroy request names: what the API knows it by, and (optionally) what it belongs to. */
+export interface DestroyResource {
+  key: string;
+  kind: string;
+  externalId: string;
+  name?: string;
+  /** The blueprint node it came from, when known: its wave sets the order. */
+  node?: string;
+  /** Keys of the resources it belongs to (a membership's group): it is deleted before them. */
+  needs?: string[];
+}
+
+/** What a destroy request tears down: everything an earlier run made, or a graph of resources with external ids. */
+export type DestroyTarget = { runId: string } | { resources: DestroyResource[] };
+
 export interface ArrangeRequest {
   format: typeof REQUEST_FORMAT;
-  version: typeof CONTRACT_VERSION;
+  /** 1 or 2; a version 1 request is always an arrange. */
+  version: 1 | 2;
+  /** Arrange (the default, and the only action in version 1) or destroy. */
+  action?: RequestAction;
   /** The caller's id for this request; the same id gives the same run tag, so names are reproducible. */
   requestId: string;
-  arrangement: ArrangementSource;
+  /** What to arrange (required to arrange). For a destroy it is optional and only gives the order. */
+  arrangement?: ArrangementSource;
+  /** What to destroy (required to destroy). */
+  target?: DestroyTarget;
   /** Where the data is shared: per pipeline, suite and (for per-test items) test. */
   scope: { pipeline: string; suite?: string; test?: string };
   /** The test environment by name ("test-03"); its API address and secrets are configured on the server. */
@@ -75,7 +101,9 @@ export interface ResultResource {
 
 export interface ArrangeResult {
   format: typeof RESULT_FORMAT;
-  version: typeof CONTRACT_VERSION;
+  version: 1 | 2;
+  /** Arrange or destroy (version 2; a version 1 result is an arrange). */
+  action?: RequestAction;
   requestId: string;
   runId: string;
   status: ResultStatus;
@@ -101,15 +129,50 @@ const ID = { type: "string", pattern: "^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$" } as 
 
 export const ARRANGE_REQUEST_SCHEMA = {
   $schema: "https://json-schema.org/draft/2020-12/schema",
-  $id: "https://resourcegraph.sjoerdvanloon.nl/schemas/arrange-request.v1.json",
-  title: "Resource Graph arrange request, version 1",
+  $id: "https://resourcegraph.sjoerdvanloon.nl/schemas/arrange-request.v2.json",
+  title: "Resource Graph arrange or destroy request, version 2",
   type: "object",
-  required: ["format", "version", "requestId", "arrangement", "scope", "environment"],
+  required: ["format", "version", "action", "requestId", "scope", "environment"],
   additionalProperties: false,
+  allOf: [
+    { if: { properties: { action: { const: "arrange" } } }, then: { required: ["arrangement"] } },
+    { if: { properties: { action: { const: "destroy" } } }, then: { required: ["target"] } },
+  ],
   properties: {
     format: { const: REQUEST_FORMAT },
     version: { const: CONTRACT_VERSION },
+    action: { enum: [...REQUEST_ACTIONS] },
     requestId: ID,
+    target: {
+      description: "What to destroy: every resource an earlier run made, or a graph of resources with their external ids",
+      oneOf: [
+        { type: "object", required: ["runId"], additionalProperties: false, properties: { runId: { type: "string", minLength: 1, maxLength: 200 } } },
+        {
+          type: "object",
+          required: ["resources"],
+          additionalProperties: false,
+          properties: {
+            resources: {
+              type: "array",
+              minItems: 1,
+              items: {
+                type: "object",
+                required: ["key", "kind", "externalId"],
+                additionalProperties: false,
+                properties: {
+                  key: { type: "string" },
+                  kind: { type: "string" },
+                  externalId: { type: "string" },
+                  name: { type: "string" },
+                  node: { type: "string" },
+                  needs: { type: "array", items: { type: "string" }, description: "Keys of the resources it belongs to; it is deleted before them" },
+                },
+              },
+            },
+          },
+        },
+      ],
+    },
     arrangement: {
       oneOf: [
         {
@@ -158,7 +221,7 @@ const RESOURCE_SCHEMA = {
     kind: { type: "string" },
     name: { type: "string" },
     externalId: { type: "string" },
-    action: { enum: ["created", "reused", "failed"] },
+    action: { enum: ["created", "reused", "failed", "deleted"] },
     via: { enum: ["lookup", "skip"] },
     handle: { type: "string" },
     index: { type: "integer", minimum: 0 },
@@ -169,13 +232,14 @@ const RESOURCE_SCHEMA = {
 
 export const ARRANGE_RESULT_SCHEMA = {
   $schema: "https://json-schema.org/draft/2020-12/schema",
-  $id: "https://resourcegraph.sjoerdvanloon.nl/schemas/arrange-result.v1.json",
-  title: "Resource Graph arrange result, version 1",
+  $id: "https://resourcegraph.sjoerdvanloon.nl/schemas/arrange-result.v2.json",
+  title: "Resource Graph arrange or destroy result, version 2",
   type: "object",
-  required: ["format", "version", "requestId", "runId", "status", "arrangement", "handles", "resources", "errors"],
+  required: ["format", "version", "action", "requestId", "runId", "status", "arrangement", "handles", "resources", "errors"],
   properties: {
     format: { const: RESULT_FORMAT },
     version: { const: CONTRACT_VERSION },
+    action: { enum: [...REQUEST_ACTIONS] },
     requestId: ID,
     runId: { type: "string" },
     status: { enum: [...RESULT_STATUSES] },
@@ -212,8 +276,25 @@ export function parseArrangeRequest(input: unknown): { ok: true; request: Arrang
   if (!input || typeof input !== "object" || Array.isArray(input)) return { ok: false, errors: ["A request is one JSON object."] };
   const o = input as Record<string, unknown>;
   if (o.format !== REQUEST_FORMAT) return { ok: false, errors: [`This is not an arrange request (format "${REQUEST_FORMAT}").`] };
-  if (o.version !== CONTRACT_VERSION) errors.push(`Version ${String(o.version)} is not supported; this reads version ${CONTRACT_VERSION}.`);
-  for (const k of Object.keys(o)) if (!["format", "version", "requestId", "arrangement", "scope", "environment", "options", "callback"].includes(k)) errors.push(`"${k}" is not a field of a request.`);
+  if (!READ_VERSIONS.includes(o.version as number)) errors.push(`Version ${String(o.version)} is not supported; this reads versions ${READ_VERSIONS.join(" and ")}.`);
+  const fields = ["format", "version", "requestId", "arrangement", "scope", "environment", "options", "callback", ...(o.version === 1 ? [] : ["action", "target"])];
+  for (const k of Object.keys(o)) if (!fields.includes(k)) errors.push(`"${k}" is not a field of a version ${String(o.version)} request.`);
+  const action: RequestAction = o.version === 1 ? "arrange" : (o.action as RequestAction);
+  if (o.version !== 1 && !(REQUEST_ACTIONS as readonly unknown[]).includes(o.action)) errors.push(`"action" must be "arrange" or "destroy".`);
+  if (action === "destroy") {
+    const t = o.target as Record<string, unknown> | undefined;
+    if (!t || typeof t !== "object") errors.push(`A destroy needs "target": { "runId": … } or { "resources": [ … ] }.`);
+    else if ("runId" in t) {
+      if (typeof t.runId !== "string" || !t.runId) errors.push(`"target.runId" must name a run.`);
+    } else if (Array.isArray(t.resources) && t.resources.length) {
+      t.resources.forEach((r: unknown, i: number) => {
+        const x = r as Record<string, unknown> | null;
+        if (!x || typeof x.key !== "string" || typeof x.kind !== "string" || typeof x.externalId !== "string" || !x.externalId)
+          errors.push(`"target.resources[${i}]" needs "key", "kind" and "externalId".`);
+        else if (x.needs !== undefined && (!Array.isArray(x.needs) || x.needs.some((n) => typeof n !== "string"))) errors.push(`"target.resources[${i}].needs" must be a list of keys.`);
+      });
+    } else errors.push(`"target" must be { "runId": … } or { "resources": [ … ] } with at least one resource.`);
+  }
   if (typeof o.requestId !== "string" || !ID_RE.test(o.requestId)) errors.push(`"requestId" must be 1 to 100 letters, digits, ".", "_", ":" or "-".`);
   if (typeof o.environment !== "string" || !ID_RE.test(o.environment)) errors.push(`"environment" must name a test environment ("test-03").`);
   const scope = o.scope as Record<string, unknown> | undefined;
@@ -223,7 +304,9 @@ export function parseArrangeRequest(input: unknown): { ok: true; request: Arrang
     for (const k of ["suite", "test"]) if (scope[k] !== undefined && typeof scope[k] !== "string") errors.push(`"scope.${k}" must be text.`);
   }
   const a = o.arrangement as Record<string, unknown> | undefined;
-  if (!a || typeof a !== "object") errors.push(`"arrangement" must be { "inline": … } or { "ref": { "id": … } }.`);
+  if (a === undefined && action === "destroy") {
+    // A destroy without an arrangement deletes in the order of `needs`, or by kind.
+  } else if (!a || typeof a !== "object") errors.push(`"arrangement" must be { "inline": … } or { "ref": { "id": … } }.`);
   else if ("inline" in a) {
     const inline = a.inline as Record<string, unknown> | undefined;
     if (!inline || typeof inline !== "object" || typeof inline.id !== "string" || !Array.isArray(inline.nodes)) errors.push(`"arrangement.inline" must be an arrangement with an id and nodes.`);
@@ -247,7 +330,12 @@ export function parseArrangeRequest(input: unknown): { ok: true; request: Arrang
     if (typeof url !== "string" || !url.startsWith("https://")) errors.push(`"callback.url" must be an https address.`);
   }
   for (const p of secretFields(o)) errors.push(`"${p}" looks like a secret; a request never carries secrets (they are configured per environment on the server).`);
-  return errors.length ? { ok: false, errors } : { ok: true, request: o as unknown as ArrangeRequest };
+  return errors.length ? { ok: false, errors } : { ok: true, request: { ...(o as unknown as ArrangeRequest), action } };
+}
+
+/** What a request does: version 1 is always an arrange. */
+export function requestAction(request: Pick<ArrangeRequest, "action">): RequestAction {
+  return request.action ?? "arrange";
 }
 
 /** Reads a result file (leniently: what the site needs to show it). */
@@ -255,7 +343,7 @@ export function parseArrangeResult(input: unknown): { ok: true; result: ArrangeR
   if (!input || typeof input !== "object" || Array.isArray(input)) return { ok: false, error: "A result is one JSON object." };
   const o = input as Record<string, unknown>;
   if (o.format !== RESULT_FORMAT) return { ok: false, error: `This is not an arrange result (format "${RESULT_FORMAT}").` };
-  if (o.version !== CONTRACT_VERSION) return { ok: false, error: `Version ${String(o.version)} is not supported; this reads version ${CONTRACT_VERSION}.` };
+  if (!READ_VERSIONS.includes(o.version as number)) return { ok: false, error: `Version ${String(o.version)} is not supported; this reads versions ${READ_VERSIONS.join(" and ")}.` };
   if (!(RESULT_STATUSES as readonly unknown[]).includes(o.status)) return { ok: false, error: `"status" must be one of ${RESULT_STATUSES.join(", ")}.` };
   if (!Array.isArray(o.resources)) return { ok: false, error: `"resources" must be a list.` };
   return { ok: true, result: o as unknown as ArrangeResult };
@@ -268,6 +356,7 @@ export function requestedArrangement(
   request: ArrangeRequest,
   stored: { arrangements: readonly Arrangement[]; blocks: readonly Block[] },
 ): { arrangement: Arrangement; blocks: readonly Block[] } | { error: string } {
+  if (!request.arrangement) return { error: "The request names no arrangement." };
   if ("inline" in request.arrangement) {
     const inline = request.arrangement.inline;
     return { arrangement: { ...inline, revision: inline.revision ?? 1, tests: inline.tests ?? 0, updatedAt: inline.updatedAt ?? "" }, blocks: request.arrangement.blocks ?? stored.blocks };
@@ -298,8 +387,8 @@ export function planRequest(request: ArrangeRequest, stored: { arrangements: rea
 
 /** The result from a run's events: every settled item (`arrange.item`) with its handle, and the handles object. */
 export function resultFromEvents(
-  meta: { requestId: string; runId: string; arrangement: Arrangement; startedAt?: string; endedAt?: string },
-  resolved: Resolved,
+  meta: { requestId: string; runId: string; arrangement: Pick<Arrangement, "id" | "name" | "revision">; startedAt?: string; endedAt?: string; action?: RequestAction },
+  resolved: Resolved | undefined,
   events: readonly GraphEvent[],
 ): ArrangeResult {
   const resources: ResultResource[] = [];
@@ -313,7 +402,7 @@ export function resultFromEvents(
   }
   for (const e of events) {
     if (e.event !== "arrange.item") continue;
-    const node = resolved.byId.get(e.node);
+    const node = resolved?.byId.get(e.node);
     const index = Number(e.key.slice(e.key.lastIndexOf("#") + 1));
     const r: ResultResource = {
       key: e.key,
@@ -329,22 +418,122 @@ export function resultFromEvents(
       cleanup: node?.cleanup ?? "delete",
     };
     resources.push(r);
-    if (e.action === "failed") errors.push({ key: e.key, node: e.node, message: `${e.name}: ${failedCalls.get(e.key) ?? "it could not be made"}` });
-    else entities.set(e.key, { id: e.externalId ?? e.key, name: e.name, kind: e.kind, externalId: e.externalId, node: e.node, action: e.action });
+    if (e.action === "failed") errors.push({ key: e.key, node: e.node, message: `${e.name}: ${failedCalls.get(e.key) ?? (meta.action === "destroy" ? "it could not be deleted" : "it could not be made")}` });
+    else if (e.action !== "deleted") entities.set(e.key, { id: e.externalId ?? e.key, name: e.name, kind: e.kind, externalId: e.externalId, node: e.node, action: e.action });
   }
-  const status: ResultStatus = errors.length ? "failed" : "ready";
+  const action = meta.action ?? "arrange";
+  const status: ResultStatus = errors.length ? "failed" : action === "destroy" ? "destroyed" : "ready";
   return {
     format: RESULT_FORMAT,
     version: CONTRACT_VERSION,
+    action,
     requestId: meta.requestId,
     runId: meta.runId,
     status,
     arrangement: { id: meta.arrangement.id, name: meta.arrangement.name, revision: meta.arrangement.revision },
     startedAt: meta.startedAt,
     endedAt: meta.endedAt,
-    handles: buildHandles(resolved, entities),
+    // A destroy hands nothing over.
+    handles: resolved && action === "arrange" ? buildHandles(resolved, entities) : {},
     resources,
     errors,
+  };
+}
+
+// ------------------------------------------------------------ destroy
+
+/**
+ * Without a blueprint, the order by kind: cases and actors first, then permissions and memberships, then case types,
+ * teams, groups and users. A higher number is deleted earlier. Unknown kinds go last.
+ */
+export const DESTROY_LEVEL_BY_KIND: Readonly<Record<string, number>> = { Case: 3, Actor: 3, Permission: 2, Membership: 2, CaseType: 1, Team: 1, Group: 1, User: 1 };
+
+/** What a destroy of an earlier run tears down: everything that run made (never what it reused), with its order. */
+export function destroyTargetsFromResult(result: Pick<ArrangeResult, "resources">): DestroyResource[] {
+  return result.resources
+    .filter((r) => r.action === "created" && r.externalId)
+    .map((r) => ({ key: r.key, kind: r.kind, externalId: r.externalId!, name: r.name, node: r.node }));
+}
+
+/**
+ * The resources in the order they are deleted, in waves: everything in a wave at once, the next wave when it is done.
+ * The deepest go first: by the blueprint's waves when it is known, else by `needs`, else by kind.
+ */
+export function destroyWaves(resources: readonly DestroyResource[], resolved?: Resolved): DestroyResource[][] {
+  const byKey = new Map(resources.map((r) => [r.key, r]));
+  const depth = new Map<string, number>();
+  const level = (r: DestroyResource, seen = new Set<string>()): number => {
+    const known = depth.get(r.key);
+    if (known !== undefined) return known;
+    let d: number;
+    const node = r.node ? resolved?.byId.get(r.node) : undefined;
+    if (node) d = node.wave;
+    else if (r.needs?.length) {
+      seen.add(r.key);
+      d = 1 + Math.max(0, ...r.needs.map((k) => byKey.get(k)).filter((n): n is DestroyResource => !!n && !seen.has(n.key)).map((n) => level(n, seen)));
+    } else d = DESTROY_LEVEL_BY_KIND[r.kind] ?? 0;
+    depth.set(r.key, d);
+    return d;
+  };
+  const levels = new Map<number, DestroyResource[]>();
+  for (const r of resources) {
+    const d = level(r);
+    levels.set(d, [...(levels.get(d) ?? []), r]);
+  }
+  return [...levels.keys()].sort((a, b) => b - a).map((d) => levels.get(d)!);
+}
+
+export interface DestroyPlan {
+  resources: DestroyResource[];
+  waves: DestroyResource[][];
+  /** The arrangement the resources came from, when known (gives the order and the labels). */
+  arrangement?: Arrangement;
+  resolved?: Resolved;
+}
+
+/**
+ * What a destroy request tears down, in order. `previous` finds an earlier run's result for `target.runId` (the site
+ * from its saved runs, the service from its database).
+ */
+export function planDestroy(
+  request: ArrangeRequest,
+  stored: { arrangements: readonly Arrangement[]; blocks: readonly Block[] },
+  previous?: (runId: string) => { result: Pick<ArrangeResult, "resources" | "arrangement"> } | undefined,
+): DestroyPlan | { errors: string[] } {
+  const target = request.target;
+  if (!target) return { errors: ["A destroy needs a target."] };
+  let resources: DestroyResource[];
+  let arrangementId: string | undefined;
+  if ("runId" in target) {
+    const run = previous?.(target.runId);
+    if (!run) return { errors: [`There is no run "${target.runId}" to destroy.`] };
+    resources = destroyTargetsFromResult(run.result);
+    arrangementId = run.result.arrangement.id;
+  } else resources = target.resources.map((r) => ({ ...r }));
+  if (!resources.length) return { errors: ["There is nothing to destroy: the run made nothing (what it reused stays)."] };
+  let arrangement: Arrangement | undefined;
+  let resolved: Resolved | undefined;
+  const found = request.arrangement ? requestedArrangement(request, stored) : arrangementId ? requestedArrangement({ ...request, arrangement: { ref: { id: arrangementId } } }, stored) : undefined;
+  if (found && !("error" in found)) {
+    const r = resolve(found.arrangement, found.blocks);
+    if (!r.errors.length) {
+      arrangement = found.arrangement;
+      resolved = r;
+    }
+  }
+  return { resources, waves: destroyWaves(resources, resolved), arrangement, resolved };
+}
+
+/** A destroy request for everything an earlier run made. */
+export function destroyRequest(runId: string, from: Pick<ArrangeRequest, "requestId" | "scope" | "environment">): ArrangeRequest {
+  return {
+    format: REQUEST_FORMAT,
+    version: CONTRACT_VERSION,
+    action: "destroy",
+    requestId: `${from.requestId}-destroy`.slice(0, 100),
+    target: { runId },
+    scope: { ...from.scope },
+    environment: from.environment,
   };
 }
 
@@ -353,6 +542,7 @@ export function exampleRequest(arrangement: Arrangement, pipeline: string): Arra
   return {
     format: REQUEST_FORMAT,
     version: CONTRACT_VERSION,
+    action: "arrange",
     requestId: `${nameTag(arrangement.id)}-${nameTag(pipeline)}`,
     arrangement: { ref: { id: arrangement.id, revision: arrangement.revision } },
     scope: { pipeline, suite: arrangement.suite },

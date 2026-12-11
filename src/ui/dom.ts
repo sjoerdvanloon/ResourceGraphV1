@@ -45,4 +45,6 @@ export const STATE_LABELS = {
   in_progress: "In progress",
   done: "Done",
   failed: "Failed",
+  deleting: "Deleting",
+  deleted: "Deleted",
 } as const;

@@ -46,6 +46,8 @@ function readPalette(): Palette {
       in_progress: v("--rg-in_progress", "#5b8fd6"),
       done: v("--rg-done", "#4e9a6a"),
       failed: v("--rg-failed", "#d0614b"),
+      deleting: v("--rg-deleting", "#b07ad0"),
+      deleted: v("--rg-deleted", "#6b6b6b"),
     },
     // See-through edges, so thousands of them read as a texture instead of a solid block.
     edge: withAlpha(v("--rg-edge", "#888888"), 0.45),
