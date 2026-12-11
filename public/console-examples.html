@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Resource Graph: console examples</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <style>
+      body { font-family: system-ui, sans-serif; line-height: 1.55; color: #282c2b; background: #f4f2ed; max-width: 820px; margin: 0 auto; padding: 20px; }
+      h1 { font-size: 1.5rem; border-bottom: 1px solid #cdd3ce; padding-bottom: 8px; }
+      h2 { font-size: 1.15rem; margin-top: 28px; }
+      pre { background: #fffefa; border: 1px solid #dde1db; padding: 12px 14px; border-radius: 6px; overflow-x: auto; }
+      code { font-family: ui-monospace, Consolas, monospace; font-size: 0.9em; }
+      .note { background: #e2ecf3; border-left: 4px solid #3f6a8a; padding: 10px 14px; border-radius: 4px; }
+      a { color: #24483a; }
+    </style>
+  </head>
+  <body>
+    <h1>Resource Graph: console examples</h1>
+    <p>
+      <a href="/">Resource Graph</a> puts <code>resourceGraph</code> on the page. Open the browser's developer console (F12,
+      then the Console tab) on the Resource Graph page and paste these. Every call becomes an event in the
+      <a href="https://github.com/sjoerdvanloon/ResourceGraphV1#event-format-version-1">event format, version 1</a>; the
+      graph updates on the next frame. <code>resourceGraph.help()</code> prints a short summary.
+    </p>
+    <p class="note">This page is the successor of <code>console-examples.html</code> in the prototype (resource_state_vis). The old
+      <code>ResourceManager</code> names still work, see the end of this page.</p>
+
+    <h2>1. One resource, one call</h2>
+    <pre><code>resourceGraph.discover("db-main", "Database");
+const call = resourceGraph.start("db-main");      // in progress
+setTimeout(() => resourceGraph.succeed("db-main"), 2000);   // done</code></pre>
+
+    <h2>2. Raw events</h2>
+    <pre><code>resourceGraph.emit([
+  { event: "resource.discovered", id: "api", type: "API" },
+  { event: "call.started", call: "c1", resource: "api", label: "GET /api/health" },
+  { event: "call.retried", call: "c1", attempt: 2, error: "timeout" },
+  { event: "call.succeeded", call: "c1" },
+  { event: "resource.discovered", id: "orders", type: "Endpoint", parent: "api", via: "c1" },
+  { event: "edge.added", from: "orders", to: "db-main", kind: "depends" },
+]);</code></pre>
+    <p><code>emit</code> returns <code>{accepted, errors}</code>; a bad event is reported by its index and the rest still go in.
+      Leave out <code>ts</code> and the current time is used.</p>
+
+    <h2>3. Many async calls that discover each other</h2>
+    <pre><code>const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function crawl(id, depth) {
+  resourceGraph.start(id);
+  await sleep(200 + Math.random() * 800);
+  if (Math.random() &lt; 0.1) { resourceGraph.fail(id, "500"); return; }
+  resourceGraph.succeed(id);
+  if (depth === 0) return;
+  const kids = Array.from({ length: 1 + Math.floor(Math.random() * 4) }, (_, i) => `${id}.${i}`);
+  kids.forEach((kid) => resourceGraph.discover(kid, depth > 1 ? "Folder" : "File", { parent: id }));
+  await Promise.all(kids.map((kid) => crawl(kid, depth - 1)));
+}
+resourceGraph.discover("root", "Folder");
+crawl("root", 4);</code></pre>
+
+    <h2>4. The built-in simulator</h2>
+    <pre><code>resourceGraph.simulate("crawler", { maxNodes: 5000, concurrency: 64, latencyMs: 200, failureRate: 0.05 });
+resourceGraph.stop();          // pause it
+resourceGraph.simulate("packages");
+resourceGraph.simulate("cloud", { fanOut: 8, seed: 7 });</code></pre>
+
+    <h2>5. Look at what is there</h2>
+    <pre><code>resourceGraph.stats();         // counters, by state and type, throughput
+resourceGraph.resources();     // every resource with its calls, children and dependencies
+resourceGraph.log();           // every event so far (the Download log button saves them as NDJSON)
+resourceGraph.clear();</code></pre>
+
+    <h2>6. The prototype's ResourceManager</h2>
+    <pre><code>ResourceManager.updateResource({ id: "custom-db-1", type: "Database", created: false });
+ResourceManager.startResourceCreation({ id: "custom-db-1", type: "Database" });
+ResourceManager.completeResourceCreation("custom-db-1");
+ResourceManager.getAllResources();
+ResourceManager.startSimulation(8);   // a cloud deployment of at most 8 resources
+ResourceManager.stopSimulation();
+ResourceManager.clearResources();</code></pre>
+  </body>
+</html>

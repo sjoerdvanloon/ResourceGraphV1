@@ -1,0 +1,657 @@
+// The page: wires the sources (simulator, replay, live stream, console API) to the store, the graph and the panels.
+import "@sjoerdvanloon/ui";
+import { themeStyles } from "@sjoerdvanloon/ui/themes";
+import type { SjRange, SjStat, SjSwitch, SjTabs, SjToggleGroup } from "@sjoerdvanloon/ui";
+import "./style.css";
+import { createApi, HELP } from "./core/api.ts";
+import { RESOURCE_STATES, type GraphEvent, type ResourceState } from "./core/events.ts";
+import { parseNdjson, sortByTime, toNdjson, type LineError } from "./core/ndjson.ts";
+import { Replay, SPEEDS, type Step } from "./core/replay.ts";
+import { DEFAULT_SETTINGS, Simulation, type SimSettings } from "./core/sim/engine.ts";
+import { SCENARIOS } from "./core/sim/scenarios.ts";
+import { GraphStore, type ResourceRecord } from "./core/store.ts";
+import { renderDetails } from "./ui/details.ts";
+import { byId, duration, el, number, STATE_LABELS } from "./ui/dom.ts";
+import { GraphView, type Palette } from "./ui/graph-view.ts";
+import { LiveConnection } from "./ui/live.ts";
+
+const style = document.createElement("style");
+style.textContent = themeStyles;
+document.head.append(style);
+
+const prefersLight = window.matchMedia?.("(prefers-color-scheme: light)").matches;
+document.body.dataset.sjMode = prefersLight ? "light" : "dark";
+
+// ---------------------------------------------------------------- store and view
+
+const store = new GraphStore();
+const graphBox = byId("graph");
+
+function readPalette(): Palette {
+  const css = getComputedStyle(document.body);
+  const v = (name: string, fallback: string) => css.getPropertyValue(name).trim() || fallback;
+  return {
+    states: {
+      pending: v("--rg-pending", "#c8962c"),
+      in_progress: v("--rg-in_progress", "#5b8fd6"),
+      done: v("--rg-done", "#4e9a6a"),
+      failed: v("--rg-failed", "#d0614b"),
+    },
+    // See-through edges, so thousands of them read as a texture instead of a solid block.
+    edge: withAlpha(v("--rg-edge", "#888888"), 0.45),
+    depends: withAlpha(v("--rg-depends", "#a8c9b8"), 0.35),
+    faded: withAlpha(v("--rg-edge", "#555555"), 0.18),
+    label: v("--sj-ink", "#eeeeee"),
+    selected: v("--rg-selected", "#ffffff"),
+  };
+}
+
+function withAlpha(color: string, alpha: number): string {
+  const hex = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(color);
+  if (!hex) return color;
+  return `rgba(${parseInt(hex[1], 16)}, ${parseInt(hex[2], 16)}, ${parseInt(hex[3], 16)}, ${alpha})`;
+}
+
+let selected: string | null = null;
+const view = new GraphView(graphBox, store, readPalette(), { onSelect: select });
+
+// ---------------------------------------------------------------- sources
+
+let sim: Simulation | null = null;
+let simRunning = false;
+let simClock = 0;
+const SIM_SPEEDS = [0.25, 0.5, 1, 2, 4, 8, 16, 32];
+let simSpeed = 4;
+
+let replay: Replay | null = null;
+let replayPlaying = false;
+let replaySpeed = 1;
+let scrubbing = false;
+
+const live = new LiveConnection({
+  events: (events) => apply(events),
+  errors: (errors) => showErrors(byId("live-errors"), errors),
+  status: (status, detail) => {
+    byId("live-status").textContent = detail;
+    const connected = status === "open" || status === "connecting";
+    byId<HTMLButtonElement>("live-connect").disabled = connected;
+    byId<HTMLButtonElement>("live-disconnect").disabled = !connected;
+  },
+});
+
+function apply(events: readonly GraphEvent[]): void {
+  store.applyAll(events);
+  uiDirty = true;
+}
+
+function applyStep(step: Step): void {
+  if (step.reset) {
+    store.clear();
+    store.takeChanges();
+    view.graph.clear();
+    if (selected && !step.events.length) select(null);
+  }
+  apply(step.events);
+  if (step.reset) {
+    view.rebuild();
+    store.takeChanges();
+    if (selected && !store.resources.has(selected)) select(null);
+    detailsDirty = true;
+  }
+}
+
+/** Throws the whole graph away. */
+function clearAll(): void {
+  store.clear();
+  store.takeChanges();
+  view.reset();
+  select(null);
+  view.highlight(null);
+  byId("clear-highlight").hidden = true;
+  uiDirty = true;
+}
+
+// ---------------------------------------------------------------- frame loop
+
+let lastFrame = performance.now();
+let lastUi = 0;
+let uiDirty = true;
+let detailsDirty = false;
+
+function frame(now: number): void {
+  // A slow or throttled frame still moves time on, up to a quarter second at once.
+  const dt = Math.min(now - lastFrame, 250);
+  lastFrame = now;
+  if (sim && simRunning) {
+    simClock += dt * simSpeed;
+    apply(sim.drainUntil(simClock));
+    if (sim.done) {
+      simRunning = false;
+      updateSimButtons();
+    }
+  }
+  if (replay && replayPlaying && !scrubbing) {
+    applyStep(replay.advance(dt, replaySpeed));
+    if (replay.finished) setReplayPlaying(false);
+  }
+  const changes = store.takeChanges();
+  if (changes.addedNodes.length || changes.changedNodes.length || changes.addedEdges.length) {
+    view.sync(changes);
+    uiDirty = true;
+    if (selected && !detailsDirty)
+      detailsDirty =
+        changes.changedNodes.includes(selected) || changes.addedEdges.some((e) => e.from === selected || e.to === selected);
+  }
+  if (now - lastUi > 250 && (uiDirty || simRunning || replayPlaying)) {
+    lastUi = now;
+    uiDirty = false;
+    updateUi();
+  }
+  requestAnimationFrame(frame);
+}
+
+// ---------------------------------------------------------------- counters, filters, details
+
+const statResources = byId<SjStat>("stat-resources");
+const statInflight = byId<SjStat>("stat-inflight");
+const statDone = byId<SjStat>("stat-done");
+const statFailed = byId<SjStat>("stat-failed");
+const statThroughput = byId<SjStat>("stat-throughput");
+const statChain = byId<SjStat>("stat-chain");
+
+function updateUi(): void {
+  const s = store.stats;
+  statResources.setAttribute("value", String(s.resources));
+  statResources.setAttribute("note", `${number(s.edges)} edges · depth ${s.maxDepth}`);
+  statInflight.setAttribute("value", String(s.inFlight));
+  statInflight.setAttribute("note", `peak ${number(s.peakInFlight)} · ${number(s.callsStarted)} started`);
+  statDone.setAttribute("value", String(s.succeeded));
+  statDone.setAttribute("note", `${number(s.byState.done)} resources done`);
+  statFailed.setAttribute("value", String(s.failed));
+  statFailed.setAttribute("note", `${number(s.retries)} retries`);
+  const tp = store.throughput();
+  statThroughput.setAttribute("value", tp >= 100 ? String(Math.round(tp)) : tp.toFixed(1));
+  const chain = store.criticalChain();
+  if (chain) {
+    statChain.setAttribute("value", duration(chain.durationMs));
+    statChain.setAttribute("note", `${chain.ids.length} resources deep · show it`);
+  } else {
+    statChain.setAttribute("value", "–");
+    statChain.setAttribute("note", "nothing finished yet");
+  }
+  byId("graph-empty").hidden = s.resources > 0;
+  updateFilters();
+  if (detailsDirty) {
+    detailsDirty = false;
+    showDetails();
+  }
+  updateSimStatus();
+  updateReplayStatus();
+  if (live.connected) byId("live-status").dataset.count = String(live.received);
+}
+
+const stateFilter = byId<SjToggleGroup>("state-filter");
+const typeFilter = byId<SjToggleGroup>("type-filter");
+let shownStates = new Set<ResourceState>(RESOURCE_STATES);
+let chosenTypes = new Set<string>();
+const typeKeys = new Map<string, string>();
+let lastStateOptions = "";
+let lastTypeOptions = "";
+
+stateFilter.label = "States shown";
+stateFilter.multiple = true;
+stateFilter.allowEmpty = true;
+typeFilter.label = "Types (none chosen shows all)";
+typeFilter.multiple = true;
+typeFilter.allowEmpty = true;
+
+function typeKey(type: string): string {
+  let key = typeKeys.get(type);
+  if (!key) {
+    key = `t${typeKeys.size}`;
+    typeKeys.set(type, key);
+  }
+  return key;
+}
+
+function updateFilters(): void {
+  const s = store.stats;
+  const stateOptions = RESOURCE_STATES.map((state) => ({ value: state, label: STATE_LABELS[state], count: s.byState[state] }));
+  const stateJson = JSON.stringify(stateOptions);
+  if (stateJson !== lastStateOptions) {
+    lastStateOptions = stateJson;
+    stateFilter.options = stateOptions;
+    stateFilter.value = [...shownStates];
+  }
+  // At most 50 types fit the toggle group; the rest are always shown.
+  const types = [...s.byType.entries()].sort((a, b) => a[0].localeCompare(b[0])).slice(0, 50);
+  const typeOptions = types.map(([type, count]) => ({ value: typeKey(type), label: type, count }));
+  const typeJson = JSON.stringify(typeOptions);
+  if (typeJson !== lastTypeOptions) {
+    lastTypeOptions = typeJson;
+    typeFilter.options = typeOptions;
+    typeFilter.value = types.filter(([type]) => chosenTypes.has(type)).map(([type]) => typeKey(type));
+    typeFilter.hidden = typeOptions.length === 0;
+  }
+}
+
+function applyFilter(): void {
+  const allStates = shownStates.size === RESOURCE_STATES.length;
+  if (allStates && chosenTypes.size === 0) view.setFilter(null);
+  else view.setFilter((r: ResourceRecord) => shownStates.has(r.state) && (chosenTypes.size === 0 || chosenTypes.has(r.type)));
+}
+
+stateFilter.addEventListener("selection-change", (event) => {
+  shownStates = new Set(event.detail.value as ResourceState[]);
+  applyFilter();
+});
+typeFilter.addEventListener("selection-change", (event) => {
+  const byKey = new Map([...typeKeys].map(([type, key]) => [key, type]));
+  chosenTypes = new Set(event.detail.value.map((key) => byKey.get(key)).filter((t): t is string => t !== undefined));
+  applyFilter();
+});
+
+const detailsPanel = byId("details");
+
+function select(id: string | null): void {
+  selected = id;
+  view.select(id);
+  showDetails();
+}
+
+function showDetails(): void {
+  renderDetails(detailsPanel, store, selected, {
+    select,
+    focus: (id) => {
+      view.focus(id);
+      followSwitch.checked = false;
+    },
+    highlight: (ids) => highlight(ids),
+    close: () => select(null),
+  });
+}
+
+function highlight(ids: string[] | null): void {
+  view.highlight(ids);
+  byId("clear-highlight").hidden = ids === null;
+}
+
+statChain.addEventListener("click", (event) => {
+  event.preventDefault();
+  const chain = store.criticalChain();
+  if (chain) {
+    highlight(chain.ids);
+    select(chain.ids[chain.ids.length - 1]);
+  }
+});
+byId("clear-highlight").addEventListener("click", () => highlight(null));
+
+// ---------------------------------------------------------------- graph tools
+
+const followSwitch = byId<SjSwitch>("follow");
+followSwitch.addEventListener("switch-change", (event) => {
+  view.follow = event.detail.checked;
+  if (view.follow) view.fit(true);
+});
+graphBox.addEventListener("follow-change", () => {
+  followSwitch.checked = false;
+});
+byId("fit").addEventListener("click", () => view.fit(true));
+byId("clear").addEventListener("click", () => {
+  stopSimulation();
+  setReplayPlaying(false);
+  replay = null;
+  byId("player").hidden = true;
+  clearAll();
+});
+byId("download").addEventListener("click", () => {
+  if (!store.log.length) return;
+  const blob = new Blob([toNdjson(store.log)], { type: "application/x-ndjson" });
+  const a = el("a", { attrs: { href: URL.createObjectURL(blob), download: `resource-graph-${new Date().toISOString().slice(0, 19).replace(/:/g, "")}.ndjson` } });
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+});
+
+const darkSwitch = byId<SjSwitch>("dark-mode");
+darkSwitch.checked = document.body.dataset.sjMode === "dark";
+darkSwitch.addEventListener("switch-change", (event) => {
+  document.body.dataset.sjMode = event.detail.checked ? "dark" : "light";
+  view.setPalette(readPalette());
+});
+
+// ---------------------------------------------------------------- source tabs
+
+const tabs = byId<SjTabs>("source-tabs");
+tabs.label = "Source";
+tabs.idPrefix = "src";
+tabs.items = [
+  { value: "simulate", label: "Simulate" },
+  { value: "replay", label: "Replay" },
+  { value: "live", label: "Live" },
+];
+tabs.value = "simulate";
+tabs.addEventListener("tab-change", (event) => showTab(event.detail.value));
+
+function showTab(value: string): void {
+  tabs.value = value;
+  for (const name of ["simulate", "replay", "live"]) byId(`src-${name}`).hidden = name !== value;
+}
+
+// ---------------------------------------------------------------- simulator
+
+type KnobKey = Exclude<keyof SimSettings, "seed"> | "speed";
+interface Knob {
+  key: KnobKey;
+  label: string;
+  min: number;
+  max: number;
+  step: number;
+  /** Changes a running simulation straight away (the others apply at the next Start). */
+  live: boolean;
+  show(value: number): string;
+}
+
+const KNOBS: Knob[] = [
+  { key: "speed", label: "Speed", min: 0, max: SIM_SPEEDS.length - 1, step: 1, live: true, show: (i) => `×${SIM_SPEEDS[i]}` },
+  { key: "concurrency", label: "Concurrency", min: 1, max: 256, step: 1, live: true, show: (v) => `${v} calls at once` },
+  { key: "latencyMs", label: "Latency", min: 10, max: 3000, step: 10, live: true, show: (v) => `${v} ms` },
+  { key: "failureRate", label: "Failure rate", min: 0, max: 50, step: 1, live: true, show: (v) => `${v}%` },
+  { key: "maxRetries", label: "Retries", min: 0, max: 5, step: 1, live: true, show: (v) => `${v}` },
+  { key: "fanOut", label: "Fan-out", min: 1, max: 12, step: 1, live: false, show: (v) => `${v}` },
+  { key: "maxNodes", label: "Max nodes", min: 50, max: 20000, step: 50, live: false, show: (v) => number(v) },
+];
+
+const knobRanges = new Map<KnobKey, { range: SjRange; output: HTMLOutputElement; knob: Knob }>();
+const knobBox = byId("knobs");
+for (const knob of KNOBS) {
+  const output = el("output");
+  const range = el("sj-range") as SjRange;
+  const label = el("div", { class: "knob-label" }, el("span", { text: knob.label + (knob.live ? "" : " (on Start)") }), output);
+  knobBox.append(label, range);
+  range.label = knob.label;
+  range.min = knob.min;
+  range.max = knob.max;
+  range.step = knob.step;
+  knobRanges.set(knob.key, { range, output, knob });
+  range.addEventListener("value-input", (event) => onKnob(knob, (event as CustomEvent<{ value: number }>).detail.value));
+  range.addEventListener("value-change", (event) => onKnob(knob, event.detail.value));
+}
+
+function setKnob(key: KnobKey, value: number): void {
+  const entry = knobRanges.get(key);
+  if (!entry) return;
+  entry.range.value = value;
+  entry.output.textContent = entry.knob.show(entry.range.value);
+  entry.range.valueText = entry.output.textContent;
+}
+
+function knobValue(key: KnobKey): number {
+  return knobRanges.get(key)?.range.value ?? 0;
+}
+
+function onKnob(knob: Knob, value: number): void {
+  setKnob(knob.key, value);
+  if (knob.key === "speed") {
+    simSpeed = SIM_SPEEDS[value] ?? 1;
+    return;
+  }
+  if (knob.live && sim) {
+    const settings = sim.settings as SimSettings;
+    settings[knob.key as keyof SimSettings] = knob.key === "failureRate" ? value / 100 : value;
+  }
+}
+
+function readSettings(): SimSettings {
+  const seed = Number(byId<HTMLInputElement>("seed").value);
+  return {
+    concurrency: knobValue("concurrency"),
+    latencyMs: knobValue("latencyMs"),
+    failureRate: knobValue("failureRate") / 100,
+    maxRetries: knobValue("maxRetries"),
+    fanOut: knobValue("fanOut"),
+    maxNodes: knobValue("maxNodes"),
+    seed: Number.isFinite(seed) && seed > 0 ? Math.floor(seed) : 1,
+  };
+}
+
+function showSettings(settings: SimSettings): void {
+  setKnob("concurrency", settings.concurrency);
+  setKnob("latencyMs", settings.latencyMs);
+  setKnob("failureRate", Math.round(settings.failureRate * 100));
+  setKnob("maxRetries", settings.maxRetries);
+  setKnob("fanOut", settings.fanOut);
+  setKnob("maxNodes", settings.maxNodes);
+  byId<HTMLInputElement>("seed").value = String(settings.seed);
+}
+
+const scenarioToggle = byId<SjToggleGroup>("scenario");
+scenarioToggle.label = "Scenario";
+scenarioToggle.allowEmpty = false;
+scenarioToggle.options = SCENARIOS.map((s) => ({ value: s.id, label: s.name }));
+let scenarioId = SCENARIOS[0].id;
+scenarioToggle.value = [scenarioId];
+scenarioToggle.addEventListener("selection-change", (event) => chooseScenario(event.detail.value[0] ?? scenarioId));
+
+function chooseScenario(id: string): void {
+  const scenario = SCENARIOS.find((s) => s.id === id);
+  if (!scenario) return;
+  scenarioId = id;
+  scenarioToggle.value = [id];
+  byId("scenario-description").textContent = scenario.description;
+  showSettings({ ...DEFAULT_SETTINGS, ...scenario.defaults, seed: readSettings().seed || 1 });
+}
+
+function startSimulation(overrides: Partial<SimSettings> = {}): void {
+  const scenario = SCENARIOS.find((s) => s.id === scenarioId) ?? SCENARIOS[0];
+  setReplayPlaying(false);
+  clearAll();
+  sim = new Simulation(scenario, { ...readSettings(), ...overrides }, Date.now());
+  showSettings(sim.settings);
+  simClock = 0;
+  simRunning = true;
+  view.follow = true;
+  followSwitch.checked = true;
+  updateSimButtons();
+}
+
+function stopSimulation(): void {
+  simRunning = false;
+  updateSimButtons();
+}
+
+function updateSimButtons(): void {
+  const pause = byId<HTMLButtonElement>("sim-pause");
+  pause.disabled = !sim || sim.done;
+  pause.textContent = simRunning || !sim || sim.done ? "Pause" : "Resume";
+  byId("sim-start").textContent = sim ? "Start again" : "Start";
+  updateSimStatus();
+}
+
+function updateSimStatus(): void {
+  const status = byId("sim-status");
+  if (!sim) {
+    status.textContent = "";
+    return;
+  }
+  const state = sim.done ? "Finished" : simRunning ? "Running" : "Paused";
+  status.textContent = `${state} · ${sim.scenario.name} · ${duration(sim.now)} simulated · ${number(sim.inFlight)} in flight · ${number(sim.queued)} queued`;
+}
+
+byId("sim-start").addEventListener("click", () => startSimulation());
+byId("sim-pause").addEventListener("click", () => {
+  if (!sim || sim.done) return;
+  simRunning = !simRunning;
+  updateSimButtons();
+});
+byId("sim-instant").addEventListener("click", () => {
+  if (!sim || sim.done || !simRunning) startSimulation();
+  if (!sim) return;
+  apply(sim.runToEnd());
+  simClock = sim.now;
+  simRunning = false;
+  updateSimButtons();
+});
+
+// ---------------------------------------------------------------- replay
+
+const scrubber = byId<SjRange>("scrubber");
+scrubber.label = "Replay position";
+const speedToggle = byId<SjToggleGroup>("replay-speed");
+speedToggle.label = "Replay speed";
+speedToggle.allowEmpty = false;
+speedToggle.options = SPEEDS.map((s) => ({ value: `x${String(s).replace(".", "_")}`, label: `×${s}` }));
+speedToggle.value = ["x1"];
+speedToggle.addEventListener("selection-change", (event) => {
+  const value = event.detail.value[0];
+  if (value) replaySpeed = Number(value.slice(1).replace("_", "."));
+});
+
+function loadLog(events: GraphEvent[], errors: LineError[], what: string): void {
+  const status = byId("log-status");
+  showErrors(byId("log-errors"), errors);
+  if (!events.length) {
+    status.textContent = `${what}: no events could be read.`;
+    return;
+  }
+  stopSimulation();
+  clearAll();
+  replay = new Replay(events);
+  scrubber.min = 0;
+  scrubber.max = Math.max(1, replay.duration);
+  scrubber.step = Math.max(1, Math.round(replay.duration / 2000));
+  scrubber.value = 0;
+  byId("player").hidden = false;
+  status.textContent = `${what}: ${number(events.length)} events over ${duration(replay.duration)}${errors.length ? `, ${errors.length} line(s) skipped` : ""}.`;
+  view.follow = true;
+  followSwitch.checked = true;
+  // Pick a speed that plays the whole log in about half a minute.
+  const fit = SPEEDS.find((s) => replay && replay.duration / s <= 30_000) ?? SPEEDS[SPEEDS.length - 1];
+  replaySpeed = fit;
+  speedToggle.value = [`x${String(fit).replace(".", "_")}`];
+  setReplayPlaying(true);
+}
+
+function setReplayPlaying(playing: boolean): void {
+  replayPlaying = playing && replay !== null;
+  byId("replay-play").textContent = replayPlaying ? "Pause" : replay?.finished ? "Play again" : "Play";
+}
+
+function updateReplayStatus(): void {
+  if (!replay) return;
+  const at = Math.max(0, replay.time - replay.start);
+  if (!scrubbing) scrubber.value = at;
+  scrubber.valueText = `${duration(at)} of ${duration(replay.duration)}`;
+  byId("replay-time").textContent = `${duration(at)} of ${duration(replay.duration)} · event ${number(replay.applied)} of ${number(replay.events.length)}`;
+}
+
+byId("log-load").addEventListener("click", () => {
+  const { events, errors } = parseNdjson(byId<HTMLTextAreaElement>("log-text").value);
+  loadLog(events, errors, "Pasted log");
+});
+byId<HTMLInputElement>("log-file").addEventListener("change", async (event) => {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+  if (!file) return;
+  const { events, errors } = parseNdjson(await file.text());
+  loadLog(events, errors, file.name);
+  input.value = "";
+});
+byId("log-sample").addEventListener("click", async () => {
+  const response = await fetch("/examples/sample.ndjson");
+  const { events, errors } = parseNdjson(await response.text());
+  loadLog(events, errors, "Sample log");
+});
+byId("log-current").addEventListener("click", () => {
+  if (!store.log.length) {
+    byId("log-status").textContent = "The graph is empty: run a simulation or load a log first.";
+    return;
+  }
+  loadLog(sortByTime([...store.log]), [], "Current graph");
+});
+byId("replay-play").addEventListener("click", () => {
+  if (!replay) return;
+  if (replay.finished && !replayPlaying) applyStep(replay.rewind());
+  setReplayPlaying(!replayPlaying);
+});
+byId("replay-restart").addEventListener("click", () => {
+  if (!replay) return;
+  applyStep(replay.rewind());
+  setReplayPlaying(true);
+});
+scrubber.addEventListener("value-input", (event) => {
+  if (!replay) return;
+  scrubbing = true;
+  applyStep(replay.seek(replay.start + (event as CustomEvent<{ value: number }>).detail.value));
+  updateReplayStatus();
+});
+scrubber.addEventListener("value-change", (event) => {
+  if (!replay) return;
+  applyStep(replay.seek(replay.start + event.detail.value));
+  scrubbing = false;
+  setReplayPlaying(replayPlaying);
+  updateReplayStatus();
+});
+
+function showErrors(list: HTMLElement, errors: LineError[]): void {
+  list.replaceChildren(
+    ...errors.slice(0, 10).map((e) => el("li", { text: e.line ? `Line ${e.line}: ${e.error}` : e.error })),
+    ...(errors.length > 10 ? [el("li", { text: `and ${errors.length - 10} more` })] : []),
+  );
+}
+
+// ---------------------------------------------------------------- live
+
+byId("live-connect").addEventListener("click", () => {
+  const url = byId<HTMLInputElement>("live-url").value.trim();
+  if (byId<SjSwitch>("live-clear").checked) {
+    stopSimulation();
+    setReplayPlaying(false);
+    clearAll();
+  }
+  showErrors(byId("live-errors"), []);
+  live.connect(url);
+});
+byId("live-disconnect").addEventListener("click", () => live.disconnect());
+
+// ---------------------------------------------------------------- console API
+
+const api = createApi({
+  store,
+  sink: (events) => apply(events),
+  clear: () => clearAll(),
+  now: () => Date.now(),
+  simulate(name, settings = {}) {
+    if (!SCENARIOS.some((s) => s.id === name)) return false;
+    chooseScenario(name);
+    showTab("simulate");
+    const overrides: Partial<SimSettings> = {};
+    for (const [key, value] of Object.entries(settings))
+      if (key in DEFAULT_SETTINGS && typeof value === "number") overrides[key as keyof SimSettings] = value;
+    startSimulation(overrides);
+    return true;
+  },
+  stopSimulation,
+});
+Object.assign(window, api);
+console.info(HELP);
+
+// ---------------------------------------------------------------- start
+
+chooseScenario(scenarioId);
+setKnob("speed", SIM_SPEEDS.indexOf(simSpeed));
+showTab("simulate");
+showDetails();
+updateUi();
+requestAnimationFrame(frame);
+
+fetch("/version.json")
+  .then((r) => (r.ok ? r.json() : null))
+  .then((info: { version?: string; shortCommit?: string } | null) => {
+    if (info?.version) byId("version").textContent = `v${info.version}${info.shortCommit ? ` · ${info.shortCommit}` : ""}`;
+  })
+  .catch(() => undefined);
+
+// A tiny hook for checking the page by hand or from a test browser.
+Object.assign(window, { resourceGraphDebug: { store, view } });

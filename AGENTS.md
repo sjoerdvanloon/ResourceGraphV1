@@ -1,0 +1,78 @@
+# AGENTS.md — Resource Graph
+
+A visualiser for resources discovered by many concurrent async calls: the graph builds up live as calls finish.
+Successor of the owner's Vue prototype [resource_state_vis](https://github.com/sjoerdvanloon/resource_state_vis)
+(`rmv/`, commit `efa198e`), which stays untouched. Static site, no server, no accounts, no secrets.
+
+## Commands
+
+| Command | What |
+| --- | --- |
+| `npm run dev` | Vite dev server on http://localhost:5291 (`.claude/launch.json`: `resourcegraph-dev`) |
+| `npm test` | Node's test runner on `tests/**/*.test.ts` (Node ≥ 22.18 strips types itself) |
+| `npm run check` | The gate: typecheck, lint, tests (fails on skipped or todo tests), settings check, build |
+| `npm run build` | `dist/` plus `dist/version.json` |
+| `npm run sample` | Rewrites `public/examples/sample.ndjson`; `tests/sample.test.ts` fails when it is out of date |
+
+GitHub Actions is off for the owner's repos: `npm run check` is the gate. `.github/workflows/secrets.yml` (gitleaks)
+and `.github/dependabot.yml` are there for when Actions is back on.
+
+In the browser console: `resourceGraph.help()`; `window.resourceGraphDebug` holds the store and the view.
+
+## Architecture
+
+The rules and the drawing are separate: `src/core/` is pure TypeScript without the DOM and is tested on Node.
+Shared modules and practices: see [ArchitectureV1](https://github.com/sjoerdvanloon/ArchitectureV1).
+
+- `src/core/events.ts` — the event format, version 1 (documented in README.md), and `parseEvent` for untrusted input.
+- `src/core/store.ts` — `GraphStore`: folds events into resources, calls (with attempts) and edges; keeps the counters
+  (by state, by type, in flight, peak, retries), throughput over a window, the critical and the longest chain, and
+  `takeChanges()` so the view only touches what changed. Keeps every event in `log` for download and replay.
+- `src/core/layout.ts` — incremental, deterministic placement: a node's position is fixed when it is discovered (roots
+  on a golden-angle spiral, a root's children by the golden angle, deeper children in a cone away from the grandparent).
+- `src/core/replay.ts` — playback on the log's own clock: speed, seek, rewind; going back means rebuilding.
+- `src/core/ndjson.ts` — NDJSON and live-message parsing (bad lines reported by number) and `toNdjson`.
+- `src/core/sim/` — `engine.ts` is a discrete-event simulation (queue, concurrency limit, latency, failure, retries with
+  backoff) that emits ordinary events; `scenarios.ts` has the cloud deployment, web crawler and package resolver.
+- `src/core/api.ts` — `window.resourceGraph` and the prototype's `window.ResourceManager` names, as pure functions.
+- `src/ui/graph-view.ts` — sigma.js 4 on graphology. A fixed custom bounding box (doubled when outgrown, with the camera
+  corrected) keeps the picture from rescaling; "Follow" refits the camera as the graph grows and turns off when the
+  person zooms or drags. Sizes are in screen pixels and shrink as the node count grows.
+- `src/ui/details.ts` (node details, calls and attempts on a timeline), `src/ui/live.ts` (WebSocket / SSE),
+  `src/main.ts` (wiring, frame loop, panels), `src/style.css`.
+
+## Rules for changes
+
+- Logic goes in `src/core/` with a test in `tests/`; `src/core/` must not touch the DOM or import sigma.
+- A change to the event format updates `src/core/events.ts`, the README's table and `public/console-examples.html`
+  together. A breaking change is version 2: `parseEvent` keeps reading version 1.
+- Text from logs and streams is untrusted: only `textContent`, never `innerHTML`.
+- Controls are SjoerdUi elements (`@sjoerdvanloon/ui` 0.19.0, vendored in `vendor/` with its receipt and the
+  distribution test `tests/vendor.test.ts`); plain buttons and fields use SjoerdUi's `--sj-*` tokens. To upgrade, copy
+  the canonical archive another app pins for a tagged version, never an untagged one.
+- Settings: none. A new one goes into `settings.json` and `.env.example` in the same change; values would live in
+  Infisical (project `resourcegraph`). There is no `.infisical.yaml` because there is no Infisical project yet.
+- `npm run sample` after changing the simulator, then commit the new sample.
+
+## Deploy
+
+Static site on Vercel (`vercel.json`: Vite, `dist`), project `resourcegraphv1`, address
+`resourcegraph.sjoerdvanloon.nl`. Connected to this GitHub repo: **a push to `main` deploys production**, another branch
+gets a preview; no hand deploy. `/version.json` is written at the end of the build (`scripts/write-version.mjs`,
+HealthKit 0.3 schema, commit from `VERCEL_GIT_COMMIT_SHA`, `Cache-Control: no-store`). After a push, check that the live
+`/version.json` names the pushed commit.
+
+Like WFC Playground and Shoot Them V2, it goes live without the central sign-in, FeedbackKit, ErrorLog, HealthKit or
+BlueprintKit: it has no server, no accounts and no data of its own. Of the shared modules it uses only SjoerdUi.
+
+## User requirements
+
+- Builds on resource_state_vis: the type filter and the completed / in-progress / pending toggles stay (plus failed),
+  as does a console API in the spirit of its `console-examples.html`.
+- "Work with a lot of async calls which builds up a whole graph of resources": many concurrent calls, each discovering
+  children and dependencies that start more calls, shown live.
+- Ways in: the page API, paste or upload of an NDJSON log with replay (speed, timeline scrubber), and a live SSE or
+  WebSocket stream the browser connects to directly.
+- Built-in scenarios with knobs for concurrency, latency, failure rate, retries and fan-out, up to thousands of nodes.
+- A layout that does not jump as nodes arrive, smooth at 5,000+ nodes; colour by state; a details panel with call
+  timings and retries; live counters, throughput and the critical chain.

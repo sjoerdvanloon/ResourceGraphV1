@@ -1,0 +1,416 @@
+// The graph store: folds events into resources, calls and edges, and keeps the counters up to date as it goes.
+// Pure TypeScript, no DOM. The view drains `takeChanges()` once per frame and only touches what changed.
+import type { EdgeKind, GraphEvent, ResourceState } from "./events.ts";
+import { IncrementalLayout, type Point } from "./layout.ts";
+
+export interface Attempt {
+  start: number;
+  end?: number;
+  error?: string;
+}
+
+export type CallStatus = "running" | "succeeded" | "failed";
+
+export interface CallRecord {
+  id: string;
+  resource?: string;
+  parent?: string;
+  label?: string;
+  status: CallStatus;
+  start: number;
+  end?: number;
+  /** One entry per attempt; a retry closes the previous attempt and opens a new one. */
+  attempts: Attempt[];
+  error?: string;
+}
+
+export interface ResourceRecord {
+  id: string;
+  type: string;
+  label?: string;
+  parent?: string;
+  via?: string;
+  depth: number;
+  discoveredAt: number;
+  state: ResourceState;
+  /** Set by a `resource.state` event: from then on, calls no longer change the state. */
+  explicitState: boolean;
+  /** Known only from a call or an edge, not (yet) from `resource.discovered`. */
+  placeholder: boolean;
+  calls: string[];
+  children: string[];
+  dependsOn: string[];
+  dependedBy: string[];
+  firstStart?: number;
+  lastEnd?: number;
+  x: number;
+  y: number;
+}
+
+export interface EdgeRecord {
+  id: string;
+  from: string;
+  to: string;
+  kind: EdgeKind;
+}
+
+export interface Changes {
+  addedNodes: string[];
+  changedNodes: string[];
+  addedEdges: EdgeRecord[];
+}
+
+export interface Stats {
+  events: number;
+  ignored: number;
+  resources: number;
+  byState: Record<ResourceState, number>;
+  byType: Map<string, number>;
+  callsStarted: number;
+  inFlight: number;
+  peakInFlight: number;
+  succeeded: number;
+  failed: number;
+  retries: number;
+  edges: number;
+  firstTs: number | null;
+  lastTs: number | null;
+  maxDepth: number;
+}
+
+export interface Chain {
+  ids: string[];
+  /** From the first call of the chain's root (or its discovery) to the end of the chain's last call. */
+  durationMs: number;
+}
+
+export const UNKNOWN_TYPE = "unknown";
+
+export class GraphStore {
+  readonly resources = new Map<string, ResourceRecord>();
+  readonly calls = new Map<string, CallRecord>();
+  readonly edges = new Map<string, EdgeRecord>();
+  /** Every applied event in order, for export and for replaying the run later. */
+  readonly log: GraphEvent[] = [];
+  #layout = new IncrementalLayout();
+  #stats: Stats = emptyStats();
+  #completions: number[] = [];
+  #latestEnd: { id: string; ts: number } | null = null;
+  #deepest: string | null = null;
+  #added: string[] = [];
+  #changed = new Set<string>();
+  #addedEdges: EdgeRecord[] = [];
+
+  get stats(): Readonly<Stats> {
+    return this.#stats;
+  }
+
+  clear(): void {
+    this.resources.clear();
+    this.calls.clear();
+    this.edges.clear();
+    this.log.length = 0;
+    this.#layout.reset();
+    this.#stats = emptyStats();
+    this.#completions = [];
+    this.#latestEnd = null;
+    this.#deepest = null;
+    this.#added = [];
+    this.#changed.clear();
+    this.#addedEdges = [];
+  }
+
+  applyAll(events: Iterable<GraphEvent>): void {
+    for (const event of events) this.apply(event);
+  }
+
+  apply(event: GraphEvent): void {
+    const s = this.#stats;
+    this.log.push(event);
+    s.events++;
+    s.firstTs = s.firstTs === null ? event.ts : Math.min(s.firstTs, event.ts);
+    s.lastTs = s.lastTs === null ? event.ts : Math.max(s.lastTs, event.ts);
+    switch (event.event) {
+      case "resource.discovered": {
+        const existing = this.resources.get(event.id);
+        if (existing) {
+          if (existing.placeholder) {
+            existing.placeholder = false;
+            this.#retype(existing, event.type);
+            existing.label = event.label ?? existing.label;
+            existing.via = event.via ?? existing.via;
+            if (event.parent && !existing.parent) {
+              this.#ensure(event.parent, event.ts);
+              existing.parent = event.parent;
+              this.#edge(event.parent, existing.id, "child");
+            }
+            this.#changed.add(existing.id);
+          } else s.ignored++;
+          break;
+        }
+        if (event.parent) this.#ensure(event.parent, event.ts);
+        const r = this.#create(event.id, event.type, event.ts, event.parent, false);
+        r.label = event.label;
+        r.via = event.via;
+        if (event.parent) this.#edge(event.parent, event.id, "child");
+        break;
+      }
+      case "edge.added": {
+        const kind = event.kind ?? "child";
+        this.#ensure(event.from, event.ts);
+        // A child edge to a resource nobody announced yet places it under `from`.
+        this.#ensure(event.to, event.ts, kind === "child" ? event.from : undefined);
+        this.#edge(event.from, event.to, kind);
+        break;
+      }
+      case "resource.state": {
+        const r = this.#ensure(event.id, event.ts);
+        r.explicitState = true;
+        this.#setState(r, event.state);
+        break;
+      }
+      case "call.started": {
+        if (this.calls.has(event.call)) {
+          s.ignored++;
+          break;
+        }
+        const call: CallRecord = {
+          id: event.call,
+          resource: event.resource,
+          parent: event.parent,
+          label: event.label,
+          status: "running",
+          start: event.ts,
+          attempts: [{ start: event.ts }],
+        };
+        this.calls.set(call.id, call);
+        s.callsStarted++;
+        s.inFlight++;
+        s.peakInFlight = Math.max(s.peakInFlight, s.inFlight);
+        if (event.parent) this.#ensure(event.parent, event.ts);
+        if (event.resource) {
+          const existed = this.resources.has(event.resource);
+          const r = this.#ensure(event.resource, event.ts, event.parent);
+          if (!existed && event.parent) this.#edge(event.parent, r.id, "child");
+          r.calls.push(call.id);
+          r.firstStart = r.firstStart === undefined ? event.ts : Math.min(r.firstStart, event.ts);
+          if (!r.explicitState) this.#setState(r, "in_progress");
+          this.#changed.add(r.id);
+        }
+        break;
+      }
+      case "call.retried": {
+        const call = this.calls.get(event.call);
+        if (!call || call.status !== "running") {
+          s.ignored++;
+          break;
+        }
+        const last = call.attempts[call.attempts.length - 1];
+        if (last.end === undefined) last.end = event.ts;
+        last.error = event.error ?? last.error ?? "failed";
+        call.attempts.push({ start: event.ts });
+        s.retries++;
+        if (call.resource) this.#changed.add(call.resource);
+        break;
+      }
+      case "call.succeeded":
+      case "call.failed": {
+        const call = this.calls.get(event.call);
+        if (!call || call.status !== "running") {
+          s.ignored++;
+          break;
+        }
+        const ok = event.event === "call.succeeded";
+        call.status = ok ? "succeeded" : "failed";
+        call.end = event.ts;
+        const last = call.attempts[call.attempts.length - 1];
+        last.end = event.ts;
+        if (!ok) {
+          call.error = (event.event === "call.failed" && event.error) || "failed";
+          last.error = call.error;
+        }
+        s.inFlight--;
+        if (ok) s.succeeded++;
+        else s.failed++;
+        this.#completions.push(event.ts);
+        if (call.resource) {
+          const r = this.resources.get(call.resource);
+          if (r) {
+            r.lastEnd = r.lastEnd === undefined ? event.ts : Math.max(r.lastEnd, event.ts);
+            if (!this.#latestEnd || event.ts >= this.#latestEnd.ts) this.#latestEnd = { id: r.id, ts: event.ts };
+            if (!r.explicitState) {
+              const calls = r.calls.map((id) => this.calls.get(id));
+              if (!calls.some((c) => c?.status === "running"))
+                this.#setState(r, calls.some((c) => c?.status === "failed") ? "failed" : "done");
+            }
+            this.#changed.add(r.id);
+          }
+        }
+        break;
+      }
+    }
+  }
+
+  /** What changed since the last call; the view applies it to the drawing. */
+  takeChanges(): Changes {
+    const added = new Set(this.#added);
+    const changes: Changes = {
+      addedNodes: this.#added,
+      changedNodes: [...this.#changed].filter((id) => !added.has(id)),
+      addedEdges: this.#addedEdges,
+    };
+    this.#added = [];
+    this.#changed.clear();
+    this.#addedEdges = [];
+    return changes;
+  }
+
+  position(id: string): Point | undefined {
+    return this.#layout.get(id);
+  }
+
+  /** Calls finished (succeeded or failed) per second over the window that ends at `at` (default: the last event). */
+  throughput(at: number | null = this.#stats.lastTs, windowMs = 5000): number {
+    if (at === null) return 0;
+    const from = at - windowMs;
+    // Completions arrive roughly in time order; drop the ones far behind so the array does not grow forever.
+    const list = this.#completions;
+    let drop = 0;
+    while (drop < list.length && list[drop] < from - 60_000) drop++;
+    if (drop > 1000) list.splice(0, drop);
+    let count = 0;
+    for (let i = list.length - 1; i >= 0; i--) {
+      const t = list[i];
+      if (t > at) continue;
+      if (t <= from) break;
+      count++;
+    }
+    return count / (windowMs / 1000);
+  }
+
+  /** The critical chain: from the resource whose call finished last, up its parents to the root. */
+  criticalChain(): Chain | null {
+    if (!this.#latestEnd) return null;
+    return this.#chain(this.#latestEnd.id);
+  }
+
+  /** The longest chain by depth: from the deepest resource up to its root. */
+  longestChain(): Chain | null {
+    return this.#deepest ? this.#chain(this.#deepest) : null;
+  }
+
+  /** The path from `id` up to its root, root first. */
+  pathToRoot(id: string): string[] {
+    const ids: string[] = [];
+    const seen = new Set<string>();
+    let current: string | undefined = id;
+    while (current !== undefined && !seen.has(current)) {
+      seen.add(current);
+      ids.push(current);
+      current = this.resources.get(current)?.parent;
+    }
+    return ids.reverse();
+  }
+
+  #chain(leafId: string): Chain {
+    const ids = this.pathToRoot(leafId);
+    const root = this.resources.get(ids[0]);
+    const leaf = this.resources.get(leafId);
+    const start = root?.firstStart ?? root?.discoveredAt ?? 0;
+    const end = leaf?.lastEnd ?? leaf?.firstStart ?? leaf?.discoveredAt ?? start;
+    return { ids, durationMs: Math.max(0, end - start) };
+  }
+
+  #ensure(id: string, ts: number, parent?: string): ResourceRecord {
+    const existing = this.resources.get(id);
+    if (existing) return existing;
+    if (parent && parent !== id) this.#ensure(parent, ts);
+    return this.#create(id, UNKNOWN_TYPE, ts, parent && parent !== id ? parent : undefined, true);
+  }
+
+  #create(id: string, type: string, ts: number, parent: string | undefined, placeholder: boolean): ResourceRecord {
+    const parentRecord = parent ? this.resources.get(parent) : undefined;
+    const point = this.#layout.place(id, parentRecord ? parent : undefined);
+    const r: ResourceRecord = {
+      id,
+      type,
+      parent: parentRecord ? parent : undefined,
+      depth: parentRecord ? parentRecord.depth + 1 : 0,
+      discoveredAt: ts,
+      state: "pending",
+      explicitState: false,
+      placeholder,
+      calls: [],
+      children: [],
+      dependsOn: [],
+      dependedBy: [],
+      x: point.x,
+      y: point.y,
+    };
+    this.resources.set(id, r);
+    const s = this.#stats;
+    s.resources++;
+    s.byState.pending++;
+    s.byType.set(type, (s.byType.get(type) ?? 0) + 1);
+    if (r.depth > s.maxDepth || this.#deepest === null) {
+      s.maxDepth = Math.max(s.maxDepth, r.depth);
+      this.#deepest = id;
+    }
+    this.#added.push(id);
+    return r;
+  }
+
+  #retype(r: ResourceRecord, type: string): void {
+    if (r.type === type) return;
+    const byType = this.#stats.byType;
+    const old = (byType.get(r.type) ?? 1) - 1;
+    if (old > 0) byType.set(r.type, old);
+    else byType.delete(r.type);
+    byType.set(type, (byType.get(type) ?? 0) + 1);
+    r.type = type;
+  }
+
+  #setState(r: ResourceRecord, state: ResourceState): void {
+    if (r.state === state) return;
+    this.#stats.byState[r.state]--;
+    this.#stats.byState[state]++;
+    r.state = state;
+    this.#changed.add(r.id);
+  }
+
+  #edge(from: string, to: string, kind: EdgeKind): void {
+    const id = `${kind}:${from}->${to}`;
+    if (this.edges.has(id)) return;
+    const edge: EdgeRecord = { id, from, to, kind };
+    this.edges.set(id, edge);
+    this.#stats.edges++;
+    this.#addedEdges.push(edge);
+    const a = this.resources.get(from);
+    const b = this.resources.get(to);
+    if (kind === "child") a?.children.push(to);
+    else {
+      a?.dependsOn.push(to);
+      b?.dependedBy.push(from);
+    }
+  }
+}
+
+function emptyStats(): Stats {
+  return {
+    events: 0,
+    ignored: 0,
+    resources: 0,
+    byState: { pending: 0, in_progress: 0, done: 0, failed: 0 },
+    byType: new Map(),
+    callsStarted: 0,
+    inFlight: 0,
+    peakInFlight: 0,
+    succeeded: 0,
+    failed: 0,
+    retries: 0,
+    edges: 0,
+    firstTs: null,
+    lastTs: null,
+    maxDepth: 0,
+  };
+}

@@ -1,0 +1,78 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { parseEvent } from "../src/core/events.ts";
+import { parseLiveMessage, parseNdjson, toNdjson } from "../src/core/ndjson.ts";
+
+const now = () => 1000;
+
+test("parseEvent accepts each event kind and drops unknown fields", () => {
+  const r = parseEvent({ v: 1, event: "resource.discovered", ts: 5, id: "db", type: "Database", parent: "rg", extra: true }, now);
+  assert.deepEqual(r, { ok: true, event: { event: "resource.discovered", ts: 5, id: "db", type: "Database", parent: "rg" } });
+  for (const e of [
+    { event: "call.started", call: "c1", resource: "db" },
+    { event: "call.succeeded", call: "c1" },
+    { event: "call.failed", call: "c1", error: "boom" },
+    { event: "call.retried", call: "c1", attempt: 2 },
+    { event: "edge.added", from: "a", to: "b", kind: "depends" },
+    { event: "resource.state", id: "a", state: "done" },
+  ])
+    assert.equal(parseEvent(e, now).ok, true, e.event);
+});
+
+test("parseEvent fills in a missing timestamp, reads ISO dates and turns numeric ids into strings", () => {
+  const a = parseEvent({ event: "call.succeeded", call: 7 }, now);
+  assert.deepEqual(a, { ok: true, event: { event: "call.succeeded", ts: 1000, call: "7" } });
+  const b = parseEvent({ event: "call.succeeded", call: "x", ts: "2026-12-11T10:00:00.000Z" }, now);
+  assert.equal(b.ok && b.event.ts, Date.parse("2026-12-11T10:00:00.000Z"));
+});
+
+test("parseEvent says what is wrong", () => {
+  const cases: [unknown, RegExp][] = [
+    [null, /object/],
+    [{ event: "nope" }, /"event" must be one of/],
+    [{ v: 2, event: "call.succeeded", call: "c" }, /version 2/],
+    [{ event: "resource.discovered", id: "a" }, /"type" is missing/],
+    [{ event: "resource.state", id: "a", state: "sleeping" }, /"state"/],
+    [{ event: "edge.added", from: "a", to: "a" }, /itself/],
+    [{ event: "edge.added", from: "a", to: "b", kind: "likes" }, /"kind"/],
+    [{ event: "call.retried", call: "c", attempt: 1 }, /"attempt"/],
+    [{ event: "call.started", call: "" }, /non-empty/],
+    [{ event: "call.started", call: "c", ts: "yesterday" }, /"ts"/],
+  ];
+  for (const [input, message] of cases) {
+    const r = parseEvent(input, now);
+    assert.equal(r.ok, false);
+    if (!r.ok) assert.match(r.error, message);
+  }
+});
+
+test("parseNdjson skips comments and blank lines, reports bad lines by number and sorts by time", () => {
+  const text = [
+    "# a comment",
+    '{"event":"call.started","call":"c2","ts":20}',
+    "",
+    "not json",
+    '{"event":"call.started","call":"c1","ts":10}',
+    '{"event":"resource.state","id":"a","state":"odd","ts":5}',
+  ].join("\n");
+  const log = parseNdjson(text, now);
+  assert.deepEqual(log.events.map((e) => e.ts), [10, 20]);
+  assert.deepEqual(log.errors.map((e) => e.line), [4, 6]);
+});
+
+test("parseNdjson reads a JSON array too, and toNdjson round-trips", () => {
+  const log = parseNdjson('[{"event":"call.started","call":"a","ts":2},{"event":"call.succeeded","call":"a","ts":3}]', now);
+  assert.equal(log.events.length, 2);
+  const again = parseNdjson(toNdjson(log.events), now);
+  assert.deepEqual(again.events, log.events);
+  assert.match(toNdjson(log.events), /^\{"v":1,"event":"call.started"/);
+});
+
+test("parseLiveMessage keeps arrival order and reads one event, an array or several lines", () => {
+  assert.equal(parseLiveMessage('{"event":"call.started","call":"a"}', now).events.length, 1);
+  assert.equal(parseLiveMessage('[{"event":"call.started","call":"a"},{"event":"call.started","call":"b"}]', now).events.length, 2);
+  const lines = parseLiveMessage('{"event":"call.started","call":"b","ts":9}\n{"event":"call.started","call":"a","ts":1}', now);
+  assert.deepEqual(lines.events.map((e) => e.ts), [9, 1]);
+  assert.equal(parseLiveMessage("{oops", now).errors.length, 1);
+  assert.deepEqual(parseLiveMessage("  ", now), { events: [], errors: [] });
+});

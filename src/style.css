@@ -1,0 +1,581 @@
+/* Page layout and the few host-owned pieces. Colours, borders and spacing come from SjoerdUi's --sj-* tokens
+   (gallery style, light and dark), so the page and the SjoerdUi controls always match. The graph colours are set on
+   body, where the theme puts the tokens (on :root the var() would fall back). */
+body {
+  --rg-pending: var(--sj-warning, #c8962c);
+  --rg-in_progress: var(--sj-info, #5b8fd6);
+  --rg-done: var(--sj-good, #4e9a6a);
+  --rg-failed: var(--sj-bad, #d0614b);
+  --rg-edge: var(--sj-muted, #888);
+  --rg-depends: var(--sj-focus, #a8c9b8);
+  --rg-faded: color-mix(in srgb, var(--sj-line, #888) 55%, transparent);
+  --rg-selected: var(--sj-ink, #eee);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+html,
+body {
+  margin: 0;
+  min-height: 100%;
+}
+
+body {
+  background: var(--sj-page);
+  color: var(--sj-ink);
+  font-family: var(--sj-font-family, system-ui, sans-serif);
+  font-size: 15px;
+  line-height: 1.45;
+  padding: 12px 16px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 100vh;
+}
+
+h1,
+h2,
+h3 {
+  margin: 0;
+  line-height: 1.2;
+}
+
+h1 {
+  font-size: 1.35rem;
+}
+
+h2 {
+  font-size: 1.05rem;
+}
+
+h3 {
+  font-size: 0.95rem;
+  margin-top: 14px;
+}
+
+code {
+  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  font-size: 0.92em;
+}
+
+.top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+
+.tagline,
+.hint {
+  margin: 2px 0 0;
+  color: var(--sj-muted);
+  font-size: 0.9rem;
+}
+
+.top-actions {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.link {
+  color: var(--sj-ink);
+}
+
+#counters {
+  --sj-stat-min: 8.5rem;
+  --sj-stat-value-size: 1.45em;
+}
+
+.layout {
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(270px, 320px) minmax(0, 1fr) minmax(260px, 340px);
+  gap: 12px;
+  min-height: 0;
+}
+
+.panel {
+  background: var(--sj-surface);
+  border: var(--sj-border-width, 1px) solid var(--sj-border);
+  border-radius: var(--sj-card-radius, 8px);
+  padding: 12px 14px;
+  min-width: 0;
+  overflow: auto;
+  max-height: calc(100vh - 190px);
+}
+
+.tab-panel {
+  padding-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.tab-panel:focus-visible {
+  outline: 2px solid var(--sj-focus);
+  outline-offset: 2px;
+}
+
+.knobs {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.knob-label {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.88rem;
+  color: var(--sj-muted);
+}
+
+.knob-label output {
+  color: var(--sj-ink);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 0.88rem;
+  color: var(--sj-muted);
+}
+
+.field.inline {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+
+input[type="number"],
+input[type="url"],
+textarea {
+  font: inherit;
+  color: var(--sj-ink);
+  background: var(--sj-muted-surface);
+  border: var(--sj-border-width, 1px) solid var(--sj-border);
+  border-radius: var(--sj-control-radius, 6px);
+  padding: 8px 10px;
+  min-height: 44px;
+  width: 100%;
+}
+
+input[type="number"] {
+  width: 9em;
+}
+
+textarea {
+  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  font-size: 0.8rem;
+  resize: vertical;
+}
+
+input:focus-visible,
+textarea:focus-visible,
+button:focus-visible,
+.button:focus-within {
+  outline: 2px solid var(--sj-focus);
+  outline-offset: 2px;
+}
+
+.buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* Plain buttons in SjoerdUi's look: SjoerdUi has no button element of its own. */
+button,
+.button {
+  font: inherit;
+  font-weight: var(--sj-control-weight, 500);
+  color: var(--sj-ink);
+  background: var(--sj-surface);
+  border: var(--sj-border-width, 1px) solid var(--sj-border);
+  border-radius: var(--sj-control-radius, 6px);
+  box-shadow: var(--sj-shadow, none);
+  padding: var(--sj-control-padding, 9px 12px);
+  min-height: 44px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+button:hover:not(:disabled),
+.button:hover {
+  background: var(--sj-muted-surface);
+}
+
+button.primary {
+  background: var(--sj-selected-surface);
+  color: var(--sj-selected-ink);
+  border-color: var(--sj-accent);
+}
+
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+button.small {
+  min-height: 32px;
+  padding: 4px 8px;
+  font-size: 0.85rem;
+}
+
+.file-button input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+}
+
+.file-button {
+  position: relative;
+}
+
+.status {
+  margin: 0;
+  font-size: 0.88rem;
+  color: var(--sj-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.errors {
+  margin: 0;
+  padding-left: 18px;
+  color: var(--sj-bad-ink, var(--sj-bad));
+  font-size: 0.82rem;
+}
+
+.errors:empty {
+  display: none;
+}
+
+.player {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border-top: 1px solid var(--sj-line);
+  padding-top: 10px;
+}
+
+.player[hidden] {
+  display: none;
+}
+
+.graph-area {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.filters {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+/* Many types would push the graph down: past two rows, the type chips scroll. */
+#type-filter {
+  max-height: 104px;
+  overflow-y: auto;
+}
+
+.graph-wrap {
+  position: relative;
+  flex: 1;
+  min-height: 420px;
+  border: var(--sj-border-width, 1px) solid var(--sj-border);
+  border-radius: var(--sj-card-radius, 8px);
+  background: var(--sj-surface);
+  overflow: hidden;
+}
+
+.graph {
+  position: absolute;
+  inset: 0;
+}
+
+#graph-empty {
+  position: absolute;
+  inset: 20% 10% auto;
+  pointer-events: none;
+}
+
+#graph-empty[hidden] {
+  display: none;
+}
+
+.graph-tools {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 6px;
+  max-width: calc(100% - 16px);
+  background: color-mix(in srgb, var(--sj-surface) 85%, transparent);
+  border-radius: var(--sj-control-radius, 6px);
+  padding: 4px;
+}
+
+.legend {
+  position: absolute;
+  left: 8px;
+  bottom: 8px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin: 0;
+  padding: 6px 10px;
+  list-style: none;
+  font-size: 0.8rem;
+  color: var(--sj-muted);
+  background: color-mix(in srgb, var(--sj-surface) 85%, transparent);
+  border-radius: var(--sj-control-radius, 6px);
+  pointer-events: none;
+}
+
+.legend li {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  display: inline-block;
+  flex: none;
+}
+
+.dot.pending {
+  background: var(--rg-pending);
+}
+
+.dot.in_progress {
+  background: var(--rg-in_progress);
+}
+
+.dot.done {
+  background: var(--rg-done);
+}
+
+.dot.failed {
+  background: var(--rg-failed);
+}
+
+.line.depends {
+  width: 16px;
+  height: 2px;
+  background: var(--rg-depends);
+  display: inline-block;
+}
+
+.details dl {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 4px 12px;
+  margin: 10px 0 0;
+  font-size: 0.88rem;
+}
+
+.details dt {
+  color: var(--sj-muted);
+}
+
+.details dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.details .title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 6px;
+}
+
+.details .title strong {
+  overflow-wrap: anywhere;
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border-radius: var(--sj-pill-radius, 999px);
+  padding: 1px 9px;
+  font-size: 0.78rem;
+  border: 1px solid var(--sj-line);
+  color: var(--sj-ink);
+  white-space: nowrap;
+}
+
+.chip.state-pending {
+  background: var(--sj-warning-surface);
+  color: var(--sj-warning-ink);
+}
+
+.chip.state-in_progress {
+  background: var(--sj-info-surface);
+  color: var(--sj-info-ink);
+}
+
+.chip.state-done {
+  background: var(--sj-good-surface);
+  color: var(--sj-good-ink);
+}
+
+.chip.state-failed {
+  background: var(--sj-bad-surface);
+  color: var(--sj-bad-ink);
+}
+
+.links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.links button {
+  min-height: 32px;
+  padding: 2px 8px;
+  font-size: 0.8rem;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  display: inline-block;
+}
+
+.call {
+  border-top: 1px solid var(--sj-line);
+  padding-top: 8px;
+  margin-top: 8px;
+}
+
+.call-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.85rem;
+}
+
+.call-head code {
+  overflow-wrap: anywhere;
+}
+
+.attempts {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.8rem;
+  margin-top: 4px;
+  font-variant-numeric: tabular-nums;
+}
+
+.attempts th,
+.attempts td {
+  text-align: left;
+  padding: 3px 6px 3px 0;
+  border-bottom: 1px solid var(--sj-line);
+}
+
+.attempts th {
+  color: var(--sj-muted);
+  font-weight: 500;
+}
+
+.timeline {
+  position: relative;
+  height: 10px;
+  background: var(--sj-muted-surface);
+  border-radius: 5px;
+  margin-top: 6px;
+  overflow: hidden;
+}
+
+.timeline span {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  min-width: 2px;
+  background: var(--rg-done);
+}
+
+.timeline span.err {
+  background: var(--rg-failed);
+}
+
+.timeline span.run {
+  background: var(--rg-in_progress);
+}
+
+.foot {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 0.8rem;
+  color: var(--sj-muted);
+}
+
+/* Medium screens: the details go under the graph. */
+@media (max-width: 1180px) {
+  .layout {
+    grid-template-columns: minmax(260px, 310px) minmax(0, 1fr);
+  }
+  .details {
+    grid-column: 1 / -1;
+    max-height: none;
+  }
+}
+
+/* Narrow screens: one column, the graph first. */
+@media (max-width: 760px) {
+  body {
+    padding: 8px;
+  }
+  #counters {
+    --sj-stat-min: 6.6rem;
+    --sj-stat-value-size: 1.15em;
+    --sj-stat-padding: 8px 10px;
+    --sj-stat-note-size: 0.75em;
+  }
+  .tagline {
+    display: none;
+  }
+  .layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .graph-area {
+    order: -1;
+  }
+  .graph-wrap {
+    min-height: 62vh;
+  }
+  .panel {
+    max-height: none;
+  }
+  .legend {
+    font-size: 0.72rem;
+  }
+}

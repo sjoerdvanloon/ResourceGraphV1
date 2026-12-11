@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="description" content="Watch a graph of resources build up live while many asynchronous calls discover them." />
+    <title>Resource Graph</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  </head>
+  <body data-sj-style="gallery" data-sj-mode="dark">
+    <header class="top">
+      <div class="brand">
+        <h1>Resource Graph</h1>
+        <p class="tagline">Resources discovered by many async calls, as a graph that builds up live.</p>
+      </div>
+      <div class="top-actions">
+        <a class="link" href="/console-examples.html" target="_blank" rel="noopener">Console API</a>
+        <sj-switch id="dark-mode" checked>Dark</sj-switch>
+      </div>
+    </header>
+
+    <sj-stats id="counters" label="Live counters">
+      <sj-stat id="stat-resources" label="Resources" value="0" note="discovered"></sj-stat>
+      <sj-stat id="stat-inflight" label="In flight" value="0" tone="info" note="calls running"></sj-stat>
+      <sj-stat id="stat-done" label="Done" value="0" tone="good" note="calls succeeded"></sj-stat>
+      <sj-stat id="stat-failed" label="Failed" value="0" tone="bad" note="0 retries"></sj-stat>
+      <sj-stat id="stat-throughput" label="Throughput" value="0" note="calls/s, last 5 s"></sj-stat>
+      <sj-stat id="stat-chain" label="Critical chain" value="–" href="#critical" note="nothing finished yet"></sj-stat>
+    </sj-stats>
+
+    <main class="layout">
+      <aside class="panel sources" aria-label="Sources">
+        <sj-tabs id="source-tabs"></sj-tabs>
+
+        <section id="src-simulate" role="tabpanel" aria-labelledby="src-tab-simulate" tabindex="0" class="tab-panel">
+          <sj-toggle-group id="scenario"></sj-toggle-group>
+          <p id="scenario-description" class="hint"></p>
+          <div id="knobs" class="knobs"></div>
+          <label class="field inline">
+            <span>Seed</span>
+            <input id="seed" type="number" min="1" max="999999" step="1" value="1" />
+          </label>
+          <div class="buttons">
+            <button id="sim-start" class="primary" type="button">Start</button>
+            <button id="sim-pause" type="button" disabled>Pause</button>
+            <button id="sim-instant" type="button" title="Run the whole scenario at once">Run at once</button>
+          </div>
+          <p id="sim-status" class="status" role="status"></p>
+        </section>
+
+        <section id="src-replay" role="tabpanel" aria-labelledby="src-tab-replay" tabindex="0" class="tab-panel" hidden>
+          <label class="field">
+            <span>Paste an NDJSON log (one event per line)</span>
+            <textarea id="log-text" rows="6" spellcheck="false" placeholder='{"v":1,"event":"resource.discovered","ts":0,"id":"db","type":"Database"}'></textarea>
+          </label>
+          <div class="buttons">
+            <button id="log-load" class="primary" type="button">Load pasted log</button>
+            <label class="button file-button">Upload file<input id="log-file" type="file" accept=".ndjson,.jsonl,.json,.log,.txt,application/x-ndjson,application/json,text/plain" /></label>
+          </div>
+          <div class="buttons">
+            <button id="log-sample" type="button">Load the sample log</button>
+            <button id="log-current" type="button">Replay the current graph</button>
+          </div>
+          <p id="log-status" class="status" role="status"></p>
+          <ul id="log-errors" class="errors"></ul>
+          <div id="player" class="player" hidden>
+            <sj-range id="scrubber"></sj-range>
+            <p id="replay-time" class="status"></p>
+            <div class="buttons">
+              <button id="replay-play" class="primary" type="button">Play</button>
+              <button id="replay-restart" type="button">Restart</button>
+            </div>
+            <sj-toggle-group id="replay-speed"></sj-toggle-group>
+          </div>
+        </section>
+
+        <section id="src-live" role="tabpanel" aria-labelledby="src-tab-live" tabindex="0" class="tab-panel" hidden>
+          <p class="hint">Your browser connects straight to the stream; there is no server in between. Each message is one event, a JSON array of events or NDJSON lines.</p>
+          <label class="field">
+            <span>Stream address: <code>ws://</code> or <code>wss://</code> for a WebSocket, <code>http(s)://</code> for server-sent events</span>
+            <input id="live-url" type="url" placeholder="wss://example.org/events" autocomplete="url" />
+          </label>
+          <sj-switch id="live-clear" checked>Clear the graph when connecting</sj-switch>
+          <div class="buttons">
+            <button id="live-connect" class="primary" type="button">Connect</button>
+            <button id="live-disconnect" type="button" disabled>Disconnect</button>
+          </div>
+          <p id="live-status" class="status" role="status">Not connected.</p>
+          <ul id="live-errors" class="errors"></ul>
+        </section>
+      </aside>
+
+      <section class="graph-area" aria-label="Graph">
+        <div class="filters">
+          <sj-toggle-group id="state-filter" shape="pill"></sj-toggle-group>
+          <sj-toggle-group id="type-filter" shape="pill"></sj-toggle-group>
+        </div>
+        <div class="graph-wrap">
+          <div id="graph" class="graph" role="img" aria-label="Graph of resources; choose a node for its details"></div>
+          <sj-empty id="graph-empty" heading="No resources yet">Start a simulation, load a log, connect to a stream or call <code>resourceGraph.emit()</code> in the console.</sj-empty>
+          <div class="graph-tools">
+            <sj-switch id="follow" checked>Follow</sj-switch>
+            <button id="fit" type="button">Fit</button>
+            <button id="clear-highlight" type="button" hidden>Show all</button>
+            <button id="download" type="button">Download log</button>
+            <button id="clear" type="button">Clear</button>
+          </div>
+          <ul class="legend" aria-label="Colours">
+            <li><span class="dot pending"></span>Pending</li>
+            <li><span class="dot in_progress"></span>In progress</li>
+            <li><span class="dot done"></span>Done</li>
+            <li><span class="dot failed"></span>Failed</li>
+            <li><span class="line depends"></span>Depends on</li>
+          </ul>
+        </div>
+      </section>
+
+      <aside id="details" class="panel details" aria-label="Details" aria-live="polite">
+        <h2>Details</h2>
+        <p class="hint">Choose a node to see its calls, their timings and retries.</p>
+      </aside>
+    </main>
+
+    <footer class="foot">
+      <span>Event format version 1 · no server, nothing leaves your browser</span>
+      <span id="version"></span>
+    </footer>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

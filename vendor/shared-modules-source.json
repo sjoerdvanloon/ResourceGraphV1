@@ -1,0 +1,14 @@
+{
+  "packages": [
+    {
+      "name": "@sjoerdvanloon/ui",
+      "repository": "https://github.com/sjoerdvanloon/SjoerdUiV1",
+      "version": "0.19.0",
+      "commit": "e0e360c71cf3e96bf5198d21a995166eadf4d182",
+      "archive": "vendor/sjoerdvanloon-ui-0.19.0.tgz",
+      "integrity": "sha512-ri4zNKZXso0stkBVZrQ0njUYBYA2WBv/AXgxYUUPWfOZcN+jzNGfL0TDIDQ0ErSGM4W0uLta/Kx/GLtnmYbAig==",
+      "copiedFrom": "sjoerdvanloon/DreamQuesterV1",
+      "note": "The canonical archive (rule 7): packed once, with npm pack, from a clean clone of tag v0.19.0 with core.autocrlf=false; the same bytes DreamQuesterV1 and LibraryTrackerV1 vendor. The filter and state toggles, sliders, tabs, stat tiles, switch and empty state of the whole page."
+    }
+  ]
+}
