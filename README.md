@@ -110,7 +110,9 @@ marked **v2**; a version-1 log is a valid version-2 log without them.
 
 | `event` | Fields | Meaning |
 | --- | --- | --- |
-| `call.started` | `call`, `resource`?, `resources`? (**v2**), `parent`?, `label`? | A call started (it got a slot). `resource` is what it resolves; a batch call lists every resource it creates in `resources`; `parent` is the resource whose work started it |
+| `call.started` | `call`, `resource`?, `resources`? (**v2**), `parent`?, `label`?, `operation`? (**v2**), `collection`? (**v2**), `step`? (**v2**) | A call started (it got a slot). `resource` is what it resolves; a batch call lists every resource it creates in `resources`; `parent` is the resource whose work started it. `operation` is what the call does (`createUser`), `collection` the group it belongs to (`Users`), `step` the id of the run's step that made it |
+| `step.started` (**v2**) | `step`, `operation`?, `collection`?, `parent`?, `label`? | A step of the script began (`Users` / `createUser`). `parent` is the step it runs in, so steps nest |
+| `step.ended` (**v2**) | `step`, `error`? | The step ended; `error` when it threw |
 | `resource.ready` (**v2**) | `id` | The resource's dependencies are done; from now on it only waits for a slot |
 | `run.info` (**v2**) | `name`?, `source`? (`simulated`, `replayed`, `live`, `recorded`), `concurrency`? | Describes the run; `concurrency` is the limit it ran with, used when the timing views reschedule it |
 | `call.succeeded` | `call` | The call finished well |
@@ -122,11 +124,13 @@ marked **v2**; a version-1 log is a valid version-2 log without them.
 
 ```
 {"v":2,"event":"run.info","ts":1765443600000,"name":"seed 12 Dec","source":"recorded","concurrency":4}
+{"v":2,"event":"step.started","ts":1765443600000,"step":"s1","operation":"loadApi","collection":"Setup"}
 {"v":2,"event":"resource.discovered","ts":1765443600000,"id":"api","type":"API"}
 {"v":2,"event":"resource.ready","ts":1765443600000,"id":"api"}
-{"v":2,"event":"call.started","ts":1765443600005,"call":"c1","resource":"api","label":"GET /api"}
+{"v":2,"event":"call.started","ts":1765443600005,"call":"c1","resource":"api","label":"GET /api","operation":"loadApi","collection":"Setup","step":"s1"}
 {"v":2,"event":"call.retried","ts":1765443600300,"call":"c1","attempt":2,"error":"timeout"}
 {"v":2,"event":"call.succeeded","ts":1765443600650,"call":"c1"}
+{"v":2,"event":"step.ended","ts":1765443600650,"step":"s1"}
 {"v":2,"event":"resource.discovered","ts":1765443600650,"id":"orders","type":"Endpoint","parent":"api","via":"c1"}
 {"v":2,"event":"edge.added","ts":1765443600651,"from":"orders","to":"db","kind":"depends"}
 ```
@@ -141,6 +145,81 @@ any more it is failed if one of its calls failed, else done. A call or edge that
 (type `unknown`) until a `resource.discovered` fills it in. Repeated discoveries and events for unknown calls are
 counted as ignored. In an NDJSON log, blank lines and lines starting with `#` or `//` are skipped and a bad line is
 reported by number without losing the rest; the log is sorted by `ts` before replay.
+
+## Recording a real script
+
+[`recorder/recorder.ts`](recorder/recorder.ts) times the calls of a real script and writes the format above. It has no
+dependencies and is built into one file, [`public/recorder.mjs`](public/recorder.mjs) (`npm run recorder`), which the
+site also serves at <https://resourcegraph.sjoerdvanloon.nl/recorder.mjs>. Copy it next to your script:
+
+```js
+import { createRecorder } from "./recorder.mjs";
+
+const rec = createRecorder({ run: "seed 12 Dec", file: "seed.ndjson", serve: 5299, concurrency: 8, retries: 2 });
+await rec.step("Users", "createUser", (s) =>
+  Promise.all(people.map((p) => s.create("User", p.id, () => api.createUser(p)))),
+);
+await rec.step("Groups", "createGroup", async (s) => {
+  await s.create("Group", "g1", () => api.createGroup("Support"));
+  await s.step("Groups", "addMembers", (m) =>
+    m.batch("Membership", ["u1>g1", "u2>g1"], () => api.addMembers("g1", ["u1", "u2"]), { dependsOn: ["u1", "u2", "g1"], parent: "g1" }),
+  );
+});
+await rec.close();
+```
+
+- `create(kind, id, fn, { dependsOn, parent, label, operation, collection, retries })` records the resource as asked
+  for, waits until everything in `dependsOn` is created (a failed dependency marks it failed without a call and throws
+  `DependencyFailedError`), waits for a free slot when `concurrency` is set, then runs and times `fn`, with retries.
+  It returns what `fn` returns. Dependencies must have been passed to `create` before, though they may still be
+  running. `batch(kind, ids, fn, options)` is one call that creates several resources.
+- `step(collection, operation, fn)` groups the calls made through its scope (`s.create`, `s.batch`, `s.step`): they
+  get the step's `operation` and `collection` and its id, and steps nest. Calls made on `rec` directly have no step.
+- `file` writes every line as it happens (synchronously, so a crash keeps what was recorded). `serve` starts a server
+  on `127.0.0.1` with the events as server-sent events at `/events`: open the Live tab, connect to
+  `http://127.0.0.1:5299/events`, and the graph builds up while the script runs. A browser that connects late gets
+  everything so far first. `close()` ends the stream; the Live tab then saves the run. Or import the file in the Runs
+  tab afterwards. `write: (line) => …` gets each line, for other runtimes.
+
+Tested in `tests/recorder.test.ts` against a made-up API in Node. Any language can write the format: one JSON object
+per line, with the events in the order they happen. A minimal C# version:
+
+```csharp
+using System.Diagnostics;
+using System.Globalization;
+using System.Text.Json;
+
+sealed class Recorder(string path, string run)
+{
+    readonly StreamWriter _out = new(path) { AutoFlush = true };
+    readonly long _t0 = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+    readonly Stopwatch _clock = Stopwatch.StartNew();
+    readonly object _lock = new();
+    int _calls;
+
+    void Emit(object e)
+    {
+        var json = JsonSerializer.Serialize(e, new JsonSerializerOptions { DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull });
+        var ts = _t0 + _clock.Elapsed.TotalMilliseconds;
+        lock (_lock) _out.WriteLine($"{{\"v\":2,\"ts\":{ts.ToString("F3", CultureInfo.InvariantCulture)},{json[1..]}");
+    }
+
+    public void Start() => Emit(new { @event = "run.info", name = run, source = "recorded" });
+
+    public async Task<T> Create<T>(string kind, string id, Func<Task<T>> fn, string? operation = null, string? collection = null)
+    {
+        Emit(new { @event = "resource.discovered", id, type = kind });
+        Emit(new { @event = "resource.ready", id });
+        var call = $"c{Interlocked.Increment(ref _calls)}";
+        Emit(new { @event = "call.started", call, resource = id, operation, collection });
+        try { var result = await fn(); Emit(new { @event = "call.succeeded", call }); return result; }
+        catch (Exception ex) { Emit(new { @event = "call.failed", call, error = ex.Message }); throw; }
+    }
+}
+```
+
+Dependencies are an `edge.added` with `"kind":"depends"` from the resource to what it needs, written before its
+`resource.ready`; steps are `step.started` / `step.ended` around their calls, with `step` on each call.
 
 
 ## Choices

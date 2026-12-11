@@ -84,6 +84,17 @@ test("version 2: batch calls, resource.ready and run.info are read, and version 
   assert.deepEqual(info.ok && info.event, { event: "run.info", name: "seed", source: "recorded", concurrency: 4, ts: 0 });
 });
 
+test("version 2: steps, and a call's operation, collection and step", () => {
+  const call = parseEvent({ event: "call.started", call: "c", resource: "u1", operation: "createUser", collection: "Users", step: 3, ts: 1 }, now);
+  assert.deepEqual(call.ok && call.event, { event: "call.started", call: "c", resource: "u1", operation: "createUser", collection: "Users", step: "3", ts: 1 });
+  const started = parseEvent({ event: "step.started", step: "s2", operation: "addMembers", collection: "Groups", parent: "s1", ts: 1 }, now);
+  assert.deepEqual(started.ok && started.event, { event: "step.started", step: "s2", operation: "addMembers", collection: "Groups", parent: "s1", ts: 1 });
+  const ended = parseEvent({ event: "step.ended", step: "s2", error: "boom", ts: 2 }, now);
+  assert.deepEqual(ended.ok && ended.event, { event: "step.ended", step: "s2", error: "boom", ts: 2 });
+  assert.equal(parseEvent({ event: "step.started", ts: 1 }, now).ok, false);
+  assert.equal(parseEvent({ event: "step.started", step: "s1", parent: "s1", ts: 1 }, now).ok, false);
+});
+
 test("parseLiveMessage keeps arrival order and reads one event, an array or several lines", () => {
   assert.equal(parseLiveMessage('{"event":"call.started","call":"a"}', now).events.length, 1);
   assert.equal(parseLiveMessage('[{"event":"call.started","call":"a"},{"event":"call.started","call":"b"}]', now).events.length, 2);

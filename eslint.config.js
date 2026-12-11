@@ -4,7 +4,7 @@ import globals from "globals";
 
 export default tseslint.config(
   // .claude/worktrees holds other sessions' checkouts of this repo, each with its own tsconfig.
-  { ignores: ["dist/**", "node_modules/**", ".claude/**"] },
+  { ignores: ["dist/**", "node_modules/**", ".claude/**", "public/recorder.mjs"] },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {

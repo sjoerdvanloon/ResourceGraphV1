@@ -1,6 +1,8 @@
 // The event format, version 2. Every way in (the page API, an NDJSON log, a live stream, the simulator, the recorder)
 // speaks it. Version 2 adds timing: `resource.ready` (its dependencies are done), batch calls (`resources` on
-// `call.started`) and `run.info`. Version 1 lines are still read: they are version 2 without the new parts.
+// `call.started`), `run.info`, and steps: `step.started` / `step.ended` and `operation`, `collection` and `step` on a
+// call, so calls can be grouped by the step of the script that made them. Version 1 lines are still read: they are
+// version 2 without the new parts.
 // Pure TypeScript: no DOM. The README documents the same format for people writing their own producers.
 
 export const EVENT_FORMAT_VERSION = 2;
@@ -23,7 +25,9 @@ interface Base {
 
 /**
  * A call (an HTTP request, a query, a job) started. `resource` is what it resolves; `parent` is the resource whose work
- * started it. Version 2: `resources` lists every resource a batch call creates (`resource` is then the first).
+ * started it. Version 2: `resources` lists every resource a batch call creates (`resource` is then the first);
+ * `operation` names what the call does ("createUser"), `collection` the group it belongs to ("Users"), and `step` the
+ * id of the run's step (`step.started`) that made it.
  */
 export interface CallStarted extends Base {
   event: "call.started";
@@ -32,6 +36,27 @@ export interface CallStarted extends Base {
   resources?: string[];
   parent?: string;
   label?: string;
+  operation?: string;
+  collection?: string;
+  step?: string;
+}
+/**
+ * Version 2. A step of the run began: a named piece of the script ("Create users") that makes calls and may hold other
+ * steps. `parent` is the step it runs in, so steps nest; `operation` and `collection` mean the same as on a call.
+ */
+export interface StepStarted extends Base {
+  event: "step.started";
+  step: string;
+  operation?: string;
+  collection?: string;
+  parent?: string;
+  label?: string;
+}
+/** Version 2. The step ended; `error` when it threw. */
+export interface StepEnded extends Base {
+  event: "step.ended";
+  step: string;
+  error?: string;
 }
 /**
  * Version 2. The resource's dependencies are done: from here it only waits for a free slot. With `resource.discovered`
@@ -97,7 +122,9 @@ export type GraphEvent =
   | EdgeAdded
   | StateChanged
   | ResourceReady
-  | RunInfo;
+  | RunInfo
+  | StepStarted
+  | StepEnded;
 
 export type EventName = GraphEvent["event"];
 export const EVENT_NAMES: readonly EventName[] = [
@@ -110,6 +137,8 @@ export const EVENT_NAMES: readonly EventName[] = [
   "resource.state",
   "resource.ready",
   "run.info",
+  "step.started",
+  "step.ended",
 ];
 
 const MAX_BATCH = 1000;
@@ -165,6 +194,20 @@ export function parseEvent(input: unknown, now: () => number = Date.now): ParseR
         need("resource", false);
         need("parent", false);
         need("label", false);
+        need("operation", false);
+        need("collection", false);
+        need("step", false);
+        break;
+      case "step.started":
+        need("step");
+        need("operation", false);
+        need("collection", false);
+        need("parent", false);
+        need("label", false);
+        break;
+      case "step.ended":
+        need("step");
+        need("error", false);
         break;
       case "call.succeeded":
         need("call");
@@ -220,6 +263,7 @@ export function parseEvent(input: unknown, now: () => number = Date.now): ParseR
     event.state = o.state;
   }
   if (name === "resource.discovered" && fields.parent === fields.id) return { ok: false, error: "a resource cannot be its own parent" };
+  if (name === "step.started" && fields.parent === fields.step) return { ok: false, error: "a step cannot be its own parent" };
   if (name === "call.started" && o.resources !== undefined) {
     if (!Array.isArray(o.resources) || o.resources.length === 0 || o.resources.length > MAX_BATCH)
       return { ok: false, error: `"resources" must be a list of 1 to ${MAX_BATCH} ids` };
