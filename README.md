@@ -1,36 +1,30 @@
 # Resource Graph
 
-**Test data, arranged before the tests run.** Resource Graph is a tool for the Arrange step of automated tests:
-everything your tests need to exist before they start (users, groups and teams, case types with permissions, cases with
-their actors), described once as a blueprint, arranged in waves, and handed to the tests by name.
+**Test data arranged and destroyed, live.** Resource Graph receives a graph of test data from another system (a test
+pipeline sends what its tests need: users, groups and teams, case types with permissions, cases with their actors),
+**arranges or destroys** it in the background, and **shows it happening**: the calls in flight, the graph building up
+or coming down, each resource's state, retries and failures, and at the end the final names and ids it handed over.
 
-- An **arrangement** is a recipe for one suite's test data, described by a **blueprint**: a tree of what the tests need.
-  Each node has a kind, how many, a name pattern, what it needs first, how widely it is shared (per test, per suite,
-  per pipeline), what to do when it already exists (reuse by name, skip, make new) and whether to delete it afterwards.
-- A **block** is a reusable part of a blueprint from the library ("Ten users", "Support team with members"); change it
-  once and every arrangement that uses it changes with it.
-- An **arrange run** makes or finds everything in waves (by dependency depth); every step ends reused, created,
-  retried or failed, and the tests get named handles (`env.users.reporter`, `env.cases[0]`).
+- A **request** (contract version 2) says `arrange` (with the graph as an arrangement) or `destroy` (an earlier run's
+  id, or a graph of resources with their external ids). Version 1 requests are still read, as arrange.
+- An **arrange run** makes or finds everything in waves (by dependency depth): pending, in progress, done or failed.
+  The tests get named handles with final names and external ids (`env.users.reporter`, `env.cases[0]`).
+- A **destroy run** deletes in reverse dependency order: cases and actors first, then permissions and memberships,
+  then case types, teams, groups and users. The graph empties visibly: deleting, then deleted; a failed delete stays
+  visible. What the arrange run reused (it existed before) stays.
 
-The pages: **Arrangements** (every arrangement per suite with its tests, resources, reuse, last ten times, time and
-health; the blocks; New arrangement; import and export as a `resourcegraph.arrange` JSON file), **Blueprint** (the
-editable tree: add, remove, indent, move, insert a block; the selected item's properties with the reuse chips and what
-they mean; the expected time from the last run's call times; "In a test" in TypeScript and C#; Arrange now against the
-simulated API, in a simulated test environment that keeps shared items per suite and pipeline until New pipeline) and
-**Arrange runs** (one run as waves of step cards with a state badge, Reused, Created, Retried or Failed; a timeline of
-waiting and creating per step; one plain sentence, or a simpler one in Simple mode; and "Handed to the tests": every
-handle with its final name and external id, and the tests with what each was given. Open an arrange request file to
-see its plan with the names it will get before anything runs, or a result file to see its run and handover. Details
-opens the run tools underneath: steps, instances, hierarchy, large graph, waterfall, timing and runs) and **Insights**
-(arrange time per pipeline over the saved runs, with a marker where a blueprint changed, also as a table; the steps
-that fail now and then, with how often and the most common error; and suggestions, biggest saving first: share per
-pipeline, make in batches, start per item, raise concurrency, arrange nightly. Each one's saving is worked out by
-replaying the newest runs with and without the change, and it comes with its risk and Open in blueprint). A first
-visit gets a simulated history of ten pipelines, so there is something to look at.
+**Runs** is the home page: the requests received (action, source, status, started, duration, resources), the one
+running now above them, and the ways in. Opening a run shows its **live graph** as the main view, with Hierarchy,
+Steps, Waterfall and Timing next to it, **Handed over** (final names and external ids, or what was torn down, and the
+tests) and **Trend** (arrange time per pipeline, steps that fail now and then). "Destroy this run" sends a destroy
+request for everything an arrange run made. Simple mode hides the developer views and uses plainer sentences.
 
-Underneath it is still the run tool it grew from: a graph of resources built live by many asynchronous calls, with live
-counters, a waterfall of every call, statistics per kind, and a ranking of where making calls faster would shorten the
-whole run most.
+**Later: authoring.** Writing blueprints in the site comes later; for now the graph comes from the calling system. The
+early pages are behind "Later: authoring": **Arrangements** (the library with blocks, import and export as a
+`resourcegraph.arrange` file), **Blueprint** (the editable tree, reuse and if-exists per node, "In a test" code, Arrange
+now) and **Insights** (arrange time per pipeline and suggestions, biggest saving first, each worked out by replaying
+the newest runs with the change). A first visit gets a simulated history of ten pipelines, so there is something to
+look at.
 
 Live at **https://resourcegraph.sjoerdvanloon.nl** (also `https://resourcegraphv1.vercel.app`). A static site: no
 server, no accounts, nothing leaves your browser.
@@ -53,7 +47,19 @@ concurrent calls. The prototype repository is unchanged; no code was copied over
 
 ## Ways in
 
-- **Simulate**: four built-in scenarios with knobs for speed, concurrency, failure rate and retries. **Case
+The site is static for now, so requests come in three ways (the "Later: running as a service" plan in AGENTS.md takes
+them over HTTP):
+
+- **Simulate a request** (Runs): pick one of the example graphs and send it as an arrange request, as a test pipeline
+  would. It runs against a simulated test API with made-up names and plays in real time. Then "Destroy this run".
+- **Open a file** (Runs): an arrange or destroy request (received and run straight away), a result (with or without
+  its events), a saved run, or an NDJSON event log from the runner.
+- **Live** (Runs, or the Live tab of a run): the runner streams its events over server-sent events or a WebSocket.
+
+In a run, the side panel has **Playback** (play, pause, scrub, ×0.25 to ×100, another event log), **Live** and, for
+developers, **Script**: the generic scenario simulator below.
+
+- **Script**: four built-in scenarios with knobs for speed, concurrency, failure rate and retries. **Case
   management** is a creation script: users, groups and teams, memberships (a user in a group or team), permissions (a
   group, team or user gets a role on a case type), cases (with a subject and a reporter) and actors (a case linked to its
   reporter and its handler). Each resource
@@ -63,10 +69,10 @@ concurrent calls. The prototype repository is unchanged; no code was copied over
   scenarios (cloud deployment, web crawler, package resolver) add
   latency, fan-out and the maximum number of nodes (up to 20,000). The same seed and knobs give the same run. "Run at
   once" skips the waiting.
-- **Replay**: paste or upload an NDJSON log, or load the sample (`public/examples/sample.ndjson`), then play it at
+- **Playback**: paste or upload an NDJSON log (under "Another event log"), or load the sample (`public/examples/sample.ndjson`), then play it at
   ×0.25 to ×100, pause, and scrub back and forth on the timeline. "Replay the current graph" replays whatever was just
   built; "Download log" saves it.
-- **Live**: type a WebSocket (`ws://`, `wss://`) or server-sent events (`http://`, `https://`) address. The browser
+- **Live** (the tab): type a WebSocket (`ws://`, `wss://`) or server-sent events (`http://`, `https://`) address. The browser
   connects directly, so the stream must allow this page's origin (CORS for SSE). Each message is one event, a JSON
   array of events or several NDJSON lines.
 - **Console**: `window.resourceGraph` (`emit`, `discover`, `start`, `succeed`, `fail`, `retry`, `edge`, `state`,
@@ -380,9 +386,10 @@ const env = run.result.handles as any;           // env.users.reporter[0].name, 
 await run.teardown();                            // deletes what the blueprint marks "delete"; reused items stay
 ```
 
-Save `{ ...run.result, events: run.events }` as a JSON file and open it on Arrange runs to see the run and what was
+Save `{ ...run.result, events: run.events }` as a JSON file and open it on Runs (Open a file) to see the run and what was
 handed over. Options: `library` (arrangements and blocks a `ref` can name), `known` (an earlier result's resources in
-the same pipeline, so "If it exists: skip" needs no call), `runId`, and the recorder's `file`, `serve`, `write`, `now`.
+the same pipeline, so "If it exists: skip" needs no call), `runId`, `previous` (for a destroy with `target.runId`: that
+run's result), and the recorder's `file`, `serve`, `write`, `now`. A destroy request calls each kind's `delete`.
 
 **C# outline.** The contract is JSON, so a .NET test project can do the same without this code: read the request and
 the exported library, plan with the same rules, call the API, write the events and the result.

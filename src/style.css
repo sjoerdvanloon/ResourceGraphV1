@@ -2214,3 +2214,225 @@ button.instance-row:hover {
     min-width: 0;
   }
 }
+
+/* ---------------------------------------------------------------- Runs (home) and one run */
+
+.authoring-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.authoring-nav[hidden] {
+  display: none;
+}
+
+.authoring-nav > .hint {
+  margin: 0;
+}
+
+.runs-home {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.runs-home[hidden],
+.run-view[hidden] {
+  display: none;
+}
+
+.runs-ways {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 12px;
+}
+
+.runs-way {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: none;
+}
+
+.runs-way h3,
+.runs-now h3,
+.runs-list h3 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.runs-way .hint {
+  margin: 0;
+  flex: 1;
+}
+
+.runs-way select {
+  max-width: 100%;
+}
+
+.runs-now {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: none;
+  border-color: var(--rg-in_progress);
+}
+
+.runs-now-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.runs-now-name {
+  margin: 2px 0 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.runs-now .hint {
+  margin: 0;
+}
+
+.runs-now-bar {
+  height: 8px;
+  border-radius: 4px;
+  background: var(--sj-line, var(--sj-border));
+  overflow: hidden;
+}
+
+.runs-now-bar span {
+  display: block;
+  height: 100%;
+  background: var(--rg-in_progress);
+  transition: width 0.25s;
+}
+
+.runs-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: none;
+}
+
+.runs-requests th,
+.runs-requests td {
+  text-align: left;
+}
+
+.runs-requests td.num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.runs-requests tr.running td {
+  background: color-mix(in srgb, var(--rg-in_progress) 12%, transparent);
+}
+
+.runs-open {
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.run-head {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.run-back {
+  align-self: flex-start;
+}
+
+.run-head-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+
+.run-head-title h2 {
+  margin: 0;
+  font-size: 1.2rem;
+  overflow-wrap: anywhere;
+}
+
+.run-head-title p {
+  margin: 4px 0 0;
+}
+
+.run-head-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.run-head-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin: 0;
+}
+
+button.danger {
+  border-color: var(--sj-bad, #d0614b);
+  color: var(--sj-bad-ink, var(--sj-bad, #d0614b));
+}
+
+.handed-view,
+.trend-view {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.handed-view[hidden],
+.trend-view[hidden] {
+  display: none;
+}
+
+.more-logs summary {
+  cursor: pointer;
+  margin: 8px 0;
+}
+
+/* In a run the live graph is the main view: most of the screen, with the kind chips on one scrolling row. */
+body.run-open .graph-wrap {
+  min-height: max(420px, 62vh);
+}
+
+body.run-open #type-filter {
+  max-height: 40px;
+}
+
+/* The deleting and deleted colours only matter in a destroy run. */
+.legend .destroy-only {
+  display: none;
+}
+
+body.destroy-run .legend .destroy-only {
+  display: flex;
+}
+
+@media (max-width: 760px) {
+  .runs-requests th:nth-child(3),
+  .runs-requests td:nth-child(3) {
+    display: none;
+  }
+  .runs-now-top {
+    flex-direction: column;
+  }
+  /* The run head already says what is done and in flight: on a phone the graph comes right after it. */
+  body.run-open #counters {
+    display: none;
+  }
+  body.run-open .graph-wrap {
+    min-height: 70vh;
+  }
+}

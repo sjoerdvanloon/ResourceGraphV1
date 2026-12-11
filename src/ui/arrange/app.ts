@@ -1,41 +1,83 @@
-// The Arrange pages around the run tools: page navigation, the arrangements and blocks, the simulated test
-// environment, the saved arrange runs and what Insights works out from them. main.ts owns the run tools (the
-// "Details" of an arrange run) and creates the ArrangeApp.
+// The site around the run tools. Home is "Runs": the requests received (arrange or destroy), the one running now and
+// the ways in. Opening a run shows it live in main.ts's run tools (graph, steps, waterfall, timing) with a head, the
+// "Handed over" tab and the "Trend" tab. Authoring (arrangements, blueprint editor, insights) is "Later: authoring".
 import type { SjTabs } from "@sjoerdvanloon/ui";
-import { type Arrangement, type Block } from "../../core/arrange/blueprint.ts";
+import { nameTag, resolve, type Arrangement, type Block } from "../../core/arrange/blueprint.ts";
+import {
+  destroyRequest,
+  exampleRequest,
+  parseArrangeRequest,
+  parseArrangeResult,
+  planDestroy,
+  planRequest,
+  requestAction,
+  resultFromEvents,
+  type ArrangeRequest,
+  type ArrangeResult,
+  type RequestPlan,
+} from "../../core/arrange/contract.ts";
+import { simulateDestroy } from "../../core/arrange/destroy.ts";
 import { noteChange, usersOf } from "../../core/arrange/edit.ts";
-import { arrangementOf, arrangeRun, latestRuns, pipelineSeries, seedHistory } from "../../core/arrange/history.ts";
+import { ARRANGE_PREFIX, arrangementOf, arrangeRun, latestRuns, pipelineSeries, seedHistory } from "../../core/arrange/history.ts";
 import { flakySteps, suggestions, type FlakyStep, type RecordedRun, type Suggestion } from "../../core/arrange/insights.ts";
+import { actionOf, DESTROY_PREFIX, eventsFromResult } from "../../core/arrange/requests.ts";
 import { emptyEnv, SimEnvironment, simulateArrangement, type EnvState } from "../../core/arrange/simulate.ts";
 import { MemoryArrangeStore, type ArrangeStore } from "../../core/arrange/store.ts";
-import type { GraphEvent } from "../../core/events.ts";
-import { makeRun, type RunMeta, type RunStore, type StoredRun } from "../../core/runs.ts";
-import type { ArrangeRequest, ArrangeResult, RequestPlan } from "../../core/arrange/contract.ts";
+import type { GraphEvent, ResourceState } from "../../core/events.ts";
+import { makeRun, parseRunFile, type RunMeta, type RunStore, type StoredRun } from "../../core/runs.ts";
 import { IndexedDbArrangeStore } from "../arrange-store-idb.ts";
 import { byId } from "../dom.ts";
 import { ArrangementsPage } from "./arrangements-page.ts";
 import { BlueprintPage } from "./blueprint-page.ts";
 import { InsightsPage } from "./insights-page.ts";
-import { RunPage, setDetails } from "./run-page.ts";
+import { RunPage } from "./run-page.ts";
+import { RunsHome } from "./runs-home.ts";
 
 export type PageName = "arrangements" | "blueprint" | "runs" | "insights";
 
 export const PAGES: { value: PageName; label: string }[] = [
+  { value: "runs", label: "Runs" },
   { value: "arrangements", label: "Arrangements" },
   { value: "blueprint", label: "Blueprint" },
-  { value: "runs", label: "Arrange runs" },
   { value: "insights", label: "Insights" },
 ];
 
-export interface ArrangeDeps {
-  runStore: RunStore;
-  /** Opens a saved run in the run tools. */
-  openRun(id: string): Promise<void>;
-  /** The run tools' list of saved runs changed. */
-  runsChanged(): Promise<void>;
+/** The pages for writing blueprints: later, behind one entry. */
+export const AUTHORING: readonly PageName[] = ["arrangements", "blueprint", "insights"];
+
+/** The run the run tools are playing now, or the open stream. */
+export interface NowRunning {
+  runId?: string;
+  name: string;
+  action: "arrange" | "destroy";
+  /** Still playing (a replay that has not reached its end) or a stream that is open. */
+  playing: boolean;
+  live: boolean;
+  resources: number;
+  /** How many resources the whole run has (a replay knows; a stream does not). */
+  total?: number;
+  /** Resources that reached their end state: done or failed (arrange), deleted or failed (destroy). */
+  settled: number;
+  inFlight: number;
+  byState: Record<ResourceState, number>;
 }
 
-/** What every Arrange page reads. */
+export interface ArrangeDeps {
+  runStore: RunStore;
+  /** Loads a saved run into the run tools: from the start and playing (just received), or at its end. */
+  openRun(id: string, play: boolean): Promise<void>;
+  /** The run tools' list of saved runs changed. */
+  runsChanged(): Promise<void>;
+  current(): NowRunning | null;
+  /** The events in the graph now (for a live stream). */
+  liveEvents(): readonly GraphEvent[];
+  /** Shows the Live source tab, ready to connect. */
+  showLive(): void;
+  /** The run tools' view to show when a run opens. */
+  showView(name: "large" | "handed" | "trend"): void;
+}
+
+/** What every page reads. */
 export interface ArrangeState {
   arrangements: Arrangement[];
   blocks: Block[];
@@ -54,13 +96,17 @@ export class ArrangeApp {
   readonly deps: ArrangeDeps;
   readonly store: ArrangeStore;
   readonly state: ArrangeState = { arrangements: [], blocks: [], metas: [], suggestions: null, flaky: null };
-  page: PageName = "arrangements";
+  page: PageName = "runs";
+  /** The run open on the Runs page: a saved run's id, "live" for a stream, or null for the list. */
+  open: string | null = null;
+  #authoring: PageName = "arrangements";
   readonly #tabs = byId<SjTabs>("page-tabs");
+  readonly #authTabs = byId<SjTabs>("authoring-tabs");
   readonly #arrangementsPage: ArrangementsPage;
   readonly #blueprintPage: BlueprintPage;
   readonly #runPage: RunPage;
+  readonly #home: RunsHome;
   readonly #insightsPage: InsightsPage;
-  #openingNewest = false;
   readonly #events = new Map<string, readonly GraphEvent[]>();
   readonly #loading = new Set<string>();
   #env: EnvState;
@@ -70,22 +116,45 @@ export class ArrangeApp {
     this.store = IndexedDbArrangeStore.available() ? new IndexedDbArrangeStore() : new MemoryArrangeStore();
     this.#tabs.label = "Page";
     this.#tabs.idPrefix = "page";
-    this.#tabs.items = PAGES.map(({ value, label }) => ({ value, label }));
-    this.#tabs.addEventListener("tab-change", (event) => this.show(event.detail.value as PageName));
-    window.addEventListener("hashchange", () => this.show(pageFromHash() ?? this.page, false));
+    this.#tabs.items = [
+      { value: "runs", label: "Runs" },
+      { value: "authoring", label: "Later: authoring" },
+    ];
+    this.#tabs.addEventListener("tab-change", (event) => {
+      if (event.detail.value === "runs") {
+        this.open = null;
+        this.show("runs");
+      } else this.show(this.#authoring);
+    });
+    this.#authTabs.label = "Authoring";
+    this.#authTabs.idPrefix = "authoring";
+    this.#authTabs.items = PAGES.filter((p) => AUTHORING.includes(p.value)).map(({ value, label }) => ({ value, label }));
+    this.#authTabs.addEventListener("tab-change", (event) => this.show(event.detail.value as PageName));
+    window.addEventListener("hashchange", () => this.#fromHash());
     this.#arrangementsPage = new ArrangementsPage(byId("page-arrangements"), this);
     this.#blueprintPage = new BlueprintPage(byId("page-blueprint"), this);
-    this.#runPage = new RunPage(byId("arrange-run"), this);
+    this.#runPage = new RunPage(byId("run-head"), byId("handed-view"), this);
+    this.#home = new RunsHome(byId("runs-home"), this);
     this.#insightsPage = new InsightsPage(byId("page-insights"), this);
     this.#env = readEnv();
   }
 
   show(page: PageName, updateHash = true): void {
     this.page = page;
-    this.#tabs.value = page;
+    if (AUTHORING.includes(page)) this.#authoring = page;
+    this.#tabs.value = page === "runs" ? "runs" : "authoring";
+    this.#authTabs.value = this.#authoring;
+    byId("authoring-nav").hidden = page === "runs";
     for (const p of PAGES) byId(`page-${p.value}`).hidden = p.value !== page;
+    const runOpen = page === "runs" && this.open !== null;
+    byId("runs-home").hidden = runOpen;
+    byId("run-view").hidden = !runOpen;
     document.body.dataset.page = page;
-    if (updateHash && location.hash !== `#${page}`) history.replaceState(null, "", `#${page}`);
+    document.body.classList.toggle("run-open", runOpen);
+    if (updateHash) {
+      const hash = page === "runs" ? (this.open ? `#runs/${encodeURIComponent(this.open)}` : "#runs") : `#${page}`;
+      if (location.hash !== hash) history.replaceState(null, "", hash);
+    }
     this.render();
   }
 
@@ -93,9 +162,24 @@ export class ArrangeApp {
     if (this.page === "arrangements") this.#arrangementsPage.render();
     else if (this.page === "blueprint") this.#blueprintPage.render();
     else if (this.page === "runs") {
-      if (!this.#runPage.runId && !this.#openingNewest) this.#openNewest();
-      else this.#runPage.render();
+      if (this.open) this.#runPage.renderHead(true);
+      else this.#home.render();
     } else if (this.page === "insights") this.#insightsPage.render();
+  }
+
+  /** Keeps the live parts (Running now, the run head) up to date; called from the frame loop. */
+  tick(): void {
+    if (this.page !== "runs") return;
+    if (this.open) this.#runPage.renderHead();
+    else this.#home.tick();
+  }
+
+  renderHanded(): void {
+    this.#runPage.renderHanded();
+  }
+
+  renderTrend(root: HTMLElement): void {
+    this.#insightsPage.renderTrend(root);
   }
 
   /** Insights with one suggestion chosen ("See why" on Arrangements). */
@@ -113,17 +197,17 @@ export class ArrangeApp {
 
   /** Loads arrangements, blocks and runs; makes the simulated history on a first visit. */
   async start(): Promise<void> {
-    this.show(pageFromHash() ?? "arrangements", false);
+    this.show(pageFromHash()?.page ?? "runs", false);
     const { arrangements, blocks } = await this.store.load();
     this.state.arrangements = arrangements;
     this.state.blocks = blocks;
     await this.reloadRuns();
     if (!this.state.metas.some((m) => arrangementOf(m)) && !localStorage.getItem(SEEDED_KEY)) {
-      this.#arrangementsPage.status("Making a simulated history of 10 pipelines…");
+      this.#home.setStatus("Making a simulated history of 10 pipelines…");
       await new Promise((r) => setTimeout(r, 30));
       for (const run of seedHistory(arrangements, blocks)) await this.deps.runStore.put(makeRun(run));
       localStorage.setItem(SEEDED_KEY, new Date().toISOString());
-      this.#arrangementsPage.status("");
+      this.#home.setStatus("");
       await this.reloadRuns();
       await this.deps.runsChanged();
     }
@@ -132,12 +216,40 @@ export class ArrangeApp {
       this.#env = { ...emptyEnv(), pipeline: last + 1 };
       this.#saveEnv();
     }
-    this.render();
+    const run = pageFromHash()?.run;
+    if (run) await (run === "live" ? Promise.resolve(this.openLiveView()) : this.openRunView(run, false));
+    else this.render();
     void this.refreshSuggestions();
+  }
+
+  #fromHash(): void {
+    const h = pageFromHash();
+    if (!h) return;
+    if (h.page === "runs" && h.run && h.run !== this.open) void (h.run === "live" ? this.openLiveView() : this.openRunView(h.run, false));
+    else if (h.page === "runs" && !h.run) this.closeRun();
+    else if (h.page !== this.page) this.show(h.page, false);
   }
 
   async reloadRuns(): Promise<void> {
     this.state.metas = await this.deps.runStore.list();
+  }
+
+  /** A run was saved by the run tools (a log, a stream that ended): the list shows it. */
+  async runsSaved(id?: string): Promise<void> {
+    await this.reloadRuns();
+    if (this.page !== "runs") return;
+    if (!this.open) {
+      this.#home.render();
+      return;
+    }
+    // A log loaded or a stream saved while a run is open: the head follows what the run tools now show.
+    if (id && this.open !== id && this.deps.current()?.runId === id) {
+      const run = await this.deps.runStore.get(id);
+      if (!run) return;
+      this.open = id;
+      this.#runPage.show(run);
+      this.show("runs");
+    }
   }
 
   /** The newest saved run's events for an arrangement, when loaded; starts loading them otherwise. */
@@ -171,7 +283,7 @@ export class ArrangeApp {
     } catch {
       this.state.suggestions = [];
     }
-    this.render();
+    if (this.page !== "runs") this.render();
     await this.#refreshFlaky();
   }
 
@@ -221,7 +333,38 @@ export class ArrangeApp {
     localStorage.setItem(ENV_KEY, JSON.stringify(this.#env));
   }
 
-  /** Arranges against the simulated API in the current pipeline, saves the run and opens it. */
+  /** What a destroy deleted is gone from the simulated environment too, so a later arrange makes it again. */
+  #forget(events: readonly GraphEvent[]): void {
+    const gone = new Set(events.flatMap((e) => (e.event === "arrange.item" && e.action === "deleted" ? [`${e.kind}|${e.name}`] : [])));
+    if (!gone.size) return;
+    for (const [scope, list] of Object.entries(this.#env.items)) this.#env.items[scope] = list.filter((entry) => !gone.has(entry));
+    this.#saveEnv();
+  }
+
+  // ------------------------------------------------------------ receiving requests
+
+  #say(text: string): void {
+    if (this.open) this.#runPage.setStatus(text);
+    else this.#home.setStatus(text);
+  }
+
+  /** "Simulate a request": what a test pipeline would send for one of the example graphs. */
+  async simulateRequest(arrangementId: string): Promise<void> {
+    const arrangement = this.state.arrangements.find((a) => a.id === arrangementId);
+    if (!arrangement) return;
+    const base = exampleRequest(arrangement, String(this.#env.pipeline));
+    await this.receive({ ...base, requestId: `${base.requestId}-${Date.now().toString(36).slice(-5)}` });
+  }
+
+  /** A request came in: arrange or destroy it in the background (simulated) and show it live. */
+  async receive(request: ArrangeRequest): Promise<void> {
+    if (requestAction(request) === "destroy") return this.#destroy(request);
+    const plan = planRequest(request, this.state);
+    if ("errors" in plan) return this.#say(`The request "${request.requestId}" cannot be planned: ${plan.errors.join(" ")}`);
+    await this.arrangeRequest(request, plan);
+  }
+
+  /** Arranges against the simulated API in the current pipeline, saves the run and plays it. */
   async arrangeNow(arrangement: Arrangement): Promise<string | undefined> {
     const env = new SimEnvironment(this.#env, arrangement.suite);
     const seed = Math.floor(Math.random() * 1_000_000) + 1;
@@ -232,10 +375,11 @@ export class ArrangeApp {
     return run.id;
   }
 
-  /** Arranges an opened request against the simulated API, with its names (run tag, pipeline). */
+  /** Arranges a received request against the simulated API, with its names (run tag, pipeline). */
   async arrangeRequest(request: ArrangeRequest, plan: RequestPlan): Promise<void> {
     const env = new SimEnvironment(this.#env, request.scope.suite ?? plan.arrangement.suite);
     const seed = Math.floor(Math.random() * 1_000_000) + 1;
+    const name = `${plan.arrangement.name} · request ${request.requestId}`;
     const result = simulateArrangement(plan.arrangement, this.state.blocks, {
       env,
       seed,
@@ -244,75 +388,172 @@ export class ArrangeApp {
       retries: request.options?.retries ?? 2,
       concurrency: request.options?.concurrency,
       naming: plan.naming,
-      name: `${plan.arrangement.name} · request ${request.requestId}`,
+      name,
     });
     this.#saveEnv();
     // The request's pipeline is the caller's label, not one of the simulated pipelines: leave it out of the series.
     const base = arrangeRun(plan.arrangement, result.events, this.#env.pipeline);
     const settings = { ...base.settings };
     delete settings.pipeline;
-    const run = makeRun({ ...base, settings, name: `${plan.arrangement.name} · request ${request.requestId}` });
+    await this.#saveAndOpen(makeRun({ ...base, settings, name }));
+  }
+
+  /** A destroy request: deletes what it names (simulated), deepest first, and plays it. */
+  async #destroy(request: ArrangeRequest): Promise<void> {
+    const target = request.target;
+    let previous: StoredRun | undefined;
+    if (target && "runId" in target) {
+      previous = await this.deps.runStore.get(target.runId);
+      if (!previous) return this.#say(`There is no saved run "${target.runId}" to destroy.`);
+    }
+    const result = previous ? this.resultOf(previous) : undefined;
+    const plan = planDestroy(request, this.state, () => (result ? { result } : undefined));
+    if ("errors" in plan) return this.#say(plan.errors.join(" "));
+    const name = `Destroy ${plan.arrangement?.name ?? `${plan.resources.length} resources`} · request ${request.requestId}`;
+    const sim = simulateDestroy(plan, {
+      seed: Math.floor(Math.random() * 1_000_000) + 1,
+      from: previous?.events,
+      failureRate: 0.1,
+      retries: request.options?.retries ?? 1,
+      concurrency: request.options?.concurrency,
+      request: request.requestId,
+      name,
+    });
+    this.#forget(sim.events);
+    const run = makeRun({ name, source: "simulated", events: sim.events, scenario: `${DESTROY_PREFIX}${plan.arrangement?.id ?? ""}`, settings: { concurrency: request.options?.concurrency ?? plan.arrangement?.concurrency ?? 8 } });
     await this.#saveAndOpen(run);
   }
 
-  /** Keeps an opened result's events as a saved run, so the run tools can show it too. */
-  async saveOpenedResult(result: ArrangeResult): Promise<void> {
-    const arrangement = this.state.arrangements.find((a) => a.id === result.arrangement.id);
-    const run = makeRun({
-      name: `${result.arrangement.name} · result ${result.requestId}`,
-      source: "recorded",
-      events: result.events ?? [],
-      scenario: `arrange:${result.arrangement.id}`,
-      settings: { revision: result.arrangement.revision, concurrency: arrangement?.concurrency ?? 8 },
-    });
-    await this.deps.runStore.put(run);
-    this.#events.set(run.id, run.events);
-    await this.reloadRuns();
-    await this.deps.runsChanged();
-    await this.deps.openRun(run.id);
-  }
-
-  async #saveAndOpen(run: StoredRun): Promise<void> {
-    await this.deps.runStore.put(run);
-    this.#events.set(run.id, run.events);
-    await this.reloadRuns();
-    await this.deps.runsChanged();
-    await this.openRunView(run.id);
-    void this.refreshSuggestions();
-  }
-
-  // ------------------------------------------------------------ the run screen
-
-  detailsOpen = false;
-
-  /** Shows a saved run on the Arrange runs page, and loads it into the run tools (its Details). */
-  async openRunView(id: string): Promise<void> {
-    const run = await this.deps.runStore.get(id);
+  /** "Destroy this run": a destroy request for everything an arrange run made. */
+  async destroyRun(runId: string): Promise<void> {
+    const run = await this.deps.runStore.get(runId);
     if (!run) return;
+    await this.receive(destroyRequest(runId, { requestId: requestIdOf(run), scope: { pipeline: String(run.settings?.pipeline ?? this.#env.pipeline) }, environment: "test-03" }));
+  }
+
+  /** The destroy run that tore an arrange run down, if there is one. */
+  destroyedBy(run: RunMeta): RunMeta | undefined {
+    const name = `request ${requestIdOf(run)}-destroy`;
+    return this.state.metas.find((m) => actionOf(m) === "destroy" && m.name.endsWith(name) && m.createdAt >= run.createdAt);
+  }
+
+  /** The ArrangeResult of a saved run, from its events. */
+  resultOf(run: StoredRun): ArrangeResult {
+    const id = arrangementOf(run) ?? (run.scenario?.startsWith(DESTROY_PREFIX) ? run.scenario.slice(DESTROY_PREFIX.length) : undefined);
+    const arrangement = this.state.arrangements.find((a) => a.id === id);
+    const resolved = arrangement ? resolve(arrangement, this.state.blocks) : undefined;
+    const end = run.events.length ? run.events[run.events.length - 1].ts : 0;
+    return resultFromEvents(
+      {
+        requestId: requestIdOf(run),
+        runId: run.id,
+        arrangement: arrangement ?? { id: id ?? "", name: run.name, revision: 0 },
+        startedAt: run.createdAt,
+        endedAt: new Date(Date.parse(run.createdAt) + Math.max(0, end - (run.events[0]?.ts ?? end))).toISOString(),
+        action: actionOf(run) === "destroy" ? "destroy" : "arrange",
+      },
+      resolved && !resolved.errors.length ? resolved : undefined,
+      run.events,
+    );
+  }
+
+  downloadResult(run: StoredRun): void {
+    const result = this.resultOf(run);
+    const blob = new Blob([JSON.stringify(result, null, 2)], { type: "application/json" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `${nameTag(result.requestId) || "run"}.result.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  }
+
+  /** "Open a file": a request (received now), a result, a saved run or an event log. */
+  async openFile(file: File): Promise<void> {
+    const text = await file.text();
+    let json: unknown;
+    try {
+      json = JSON.parse(text);
+    } catch {
+      json = undefined;
+    }
+    const format = (json as { format?: unknown } | null | undefined)?.format;
+    if (format === "resourcegraph.arrange-request") {
+      const parsed = parseArrangeRequest(json);
+      if (!parsed.ok) return this.#say(`"${file.name}" is not a valid request: ${parsed.errors.join(" ")}`);
+      return this.receive(parsed.request);
+    }
+    if (format === "resourcegraph.arrange-result") {
+      const parsed = parseArrangeResult(json);
+      if (!parsed.ok) return this.#say(`"${file.name}": ${parsed.error}`);
+      const result = parsed.result;
+      const prefix = result.action === "destroy" ? DESTROY_PREFIX : ARRANGE_PREFIX;
+      const arrangement = this.state.arrangements.find((a) => a.id === result.arrangement.id);
+      const run = makeRun({
+        name: `${result.arrangement.name} · result ${result.requestId}`,
+        source: "recorded",
+        events: eventsFromResult(result),
+        scenario: `${prefix}${result.arrangement.id}`,
+        settings: { revision: result.arrangement.revision, concurrency: arrangement?.concurrency ?? 8 },
+      });
+      return this.#saveAndOpen(run, Boolean(result.events?.length));
+    }
+    const read = parseRunFile(text, file.name);
+    if (!read.ok) return this.#say(`"${file.name}": ${read.error}.`);
+    const run = read.run;
+    if (!run.scenario) {
+      const info = run.events.find((e) => e.event === "run.info");
+      if (info?.event === "run.info" && (info.action || info.arrangement)) run.scenario = `${info.action === "destroy" ? DESTROY_PREFIX : ARRANGE_PREFIX}${info.arrangement ?? ""}`;
+    }
+    await this.#saveAndOpen(run);
+  }
+
+  async #saveAndOpen(run: StoredRun, play = true): Promise<void> {
+    await this.deps.runStore.put(run);
     this.#events.set(run.id, run.events);
-    this.#runPage.showRun(run);
+    await this.reloadRuns();
+    await this.deps.runsChanged();
+    await this.openRunView(run.id, play);
+    if (actionOf(run) === "arrange") void this.refreshSuggestions();
+  }
+
+  // ------------------------------------------------------------ one run
+
+  /** Opens a saved run: the live graph as the main view, playing from the start when `play`. */
+  async openRunView(id: string, play: boolean): Promise<void> {
+    const run = await this.deps.runStore.get(id);
+    if (!run) {
+      this.open = null;
+      this.show("runs");
+      this.#home.setStatus(`There is no saved run "${id}".`);
+      return;
+    }
+    this.#events.set(run.id, run.events);
+    const now = this.deps.current();
+    const alreadyLoaded = now?.runId === run.id;
+    this.open = run.id;
+    this.#runPage.show(run);
     this.show("runs");
     window.scrollTo({ top: 0 });
-    await this.deps.openRun(id);
+    if (!alreadyLoaded) await this.deps.openRun(id, play);
+    this.deps.showView("large");
   }
 
-  /** The newest arrange run, when the page shows none yet. */
-  #openNewest(): void {
-    const newest = this.state.metas.find((m) => arrangementOf(m));
-    this.#runPage.render();
-    if (!newest) return;
-    this.#openingNewest = true;
-    void this.openRunView(newest.id).finally(() => (this.#openingNewest = false));
+  /** The run view on the current graph, with the Live tab ready to connect. */
+  openLiveView(): void {
+    this.open = "live";
+    this.#runPage.show(null);
+    this.show("runs");
+    this.deps.showLive();
+    this.deps.showView("large");
   }
 
-  toggleDetails(): void {
-    this.detailsOpen = !this.detailsOpen;
-    setDetails(this.detailsOpen);
-    this.#runPage.render();
-    if (this.detailsOpen) byId("run-details").scrollIntoView({ block: "start" });
+  /** Back to the list; whatever plays keeps playing (it shows under "Running now"). */
+  closeRun(): void {
+    this.open = null;
+    this.show("runs");
   }
 
-  // ------------------------------------------------------------ saving
+  // ------------------------------------------------------------ saving (authoring)
 
   /** The revision the newest run of an arrangement used. */
   #lastRunRevision(id: string): number | undefined {
@@ -355,6 +596,11 @@ export class ArrangeApp {
   }
 }
 
+/** The request a run ran for: from its name, or (a run of the simulated history) its arrangement and pipeline. */
+function requestIdOf(run: RunMeta): string {
+  return /· request (\S+)/.exec(run.name)?.[1] ?? `${nameTag(arrangementOf(run) ?? "run")}-${nameTag(String(run.settings?.pipeline ?? ""))}`;
+}
+
 function readEnv(): EnvState {
   try {
     const raw = JSON.parse(localStorage.getItem(ENV_KEY) ?? "null") as EnvState | null;
@@ -365,7 +611,9 @@ function readEnv(): EnvState {
   return emptyEnv();
 }
 
-function pageFromHash(): PageName | undefined {
-  const name = location.hash.slice(1);
-  return PAGES.some((p) => p.value === name) ? (name as PageName) : undefined;
+/** `#runs`, `#runs/<run id>`, `#runs/live`, or an authoring page (`#blueprint`). */
+function pageFromHash(): { page: PageName; run?: string } | undefined {
+  const [name, run] = location.hash.slice(1).split("/");
+  if (!PAGES.some((p) => p.value === name)) return undefined;
+  return { page: name as PageName, run: name === "runs" && run ? decodeURIComponent(run) : undefined };
 }

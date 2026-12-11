@@ -251,7 +251,7 @@ export class ArrangementsPage {
     blueprint.addEventListener("click", () => this.#app.openBlueprint(a.id));
     const open = el("button", { class: "small", text: "Latest run", attrs: { type: "button" } });
     open.disabled = !latest;
-    open.addEventListener("click", () => latest && void this.#app.openRunView(latest.id));
+    open.addEventListener("click", () => latest && void this.#app.openRunView(latest.id, false));
     const errors = s.resolved.errors;
     return el(
       "tr",

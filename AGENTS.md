@@ -1,26 +1,51 @@
 # AGENTS.md — Resource Graph
 
-"Test data, arranged before the tests run": a tool for the Arrange step of automated tests. Arrangements (recipes per
-suite) are described by blueprints (trees of what the tests need) built partly from blocks (reusable subtrees); an
-arrange run makes or finds everything in waves and hands the tests named handles. Underneath is the original run tool:
-a graph of resources discovered by many concurrent async calls, with steps, timing and saved runs, which is now the
-"Details" of an arrange run. Successor of the owner's Vue prototype
+"Test data arranged and destroyed, live". The priority, in this order:
+
+1. **Receive** a graph of resources from another system (a request: contract version 2, `action` arrange or destroy).
+2. **Arrange or destroy** it in the background (simulated in the site today; the headless runner with real adapters;
+   later the service).
+3. **Visualise** it live: the async calls in flight, the graph building up or coming down, each node's state, retries
+   and failures, and the final names and ids handed over.
+
+Authoring blueprints in the site comes **later**: its pages (Arrangements, Blueprint, Insights) stay, with their code
+and tests, behind the "Later: authoring" entry; don't move them back into the main navigation or build on them before
+the three above are solid. Successor of the owner's Vue prototype
 [resource_state_vis](https://github.com/sjoerdvanloon/resource_state_vis) (`rmv/`, commit `efa198e`), which stays
 untouched. Static site, no server, no accounts, no secrets.
 
-## Arrange
+## Runs (home) and one run
+
+- Navigation (`src/ui/arrange/app.ts`): `sj-tabs#page-tabs` has **Runs** and **Later: authoring**; the latter shows
+  `#authoring-nav` with `sj-tabs#authoring-tabs` (Arrangements, Blueprint, Insights). Hashes: `#runs` (the list, the
+  default), `#runs/<run id>`, `#runs/live`, `#arrangements`, `#blueprint`, `#insights`.
+- The list (`runs-home.ts` in `#runs-home`): the ways in (Simulate a request, Open a file, Live), "Running now" (from
+  `deps.current()`, refreshed by `tick()` from main.ts's UI loop), and the received runs with action, source, status,
+  started, duration and resources (`src/core/arrange/requests.ts`: `actionOf`, `runSourceLabel`, `runStatus`).
+- One run (`#run-view`): the head (`run-page.ts` in `#run-head`: back, name, action and status badges, live progress,
+  Destroy this run / Destroyed by a later run, Download the result), then main.ts's run tools with the **live graph
+  first** (views Graph, Hierarchy, Steps, Waterfall, Timing (dev), Handed over (`run-page.ts` in `#handed-view`), Trend
+  (`InsightsPage.renderTrend` in `#trend-view`), Instances and Saved runs (dev)). The run bar shows only in the step
+  views. The side panel: Playback, Live, Script (dev: the generic scenario simulator).
+- Receiving (`ArrangeApp.receive`): an arrange request is planned (`planRequest`) and simulated; a destroy request is
+  planned (`planDestroy`, finding `target.runId` among the saved runs) and simulated (`simulateDestroy` from the
+  arrange run's events, so what it reused stays). The run is saved and played from the start in real time
+  (`deps.openRun(id, true)`); opening one from the list shows it at its end. A destroy also removes what it deleted
+  from the simulated environment. Destroy runs are saved runs with `scenario: "destroy:<arrangement id>"`.
+- Opening a file (`ArrangeApp.openFile`): a request is received; a result is saved as a run (`eventsFromResult`
+  makes a graph when it has no events); anything else goes through `parseRunFile` (a saved run or NDJSON).
+- Simple mode applies everywhere: dev-only views and source tabs are hidden, simple sentences shown.
+
+## Arrange and authoring (later)
 
 - Vocabulary in the UI (English): arrangement, blueprint, block, arrange run, wave, step, handle; reuse "Per test /
   Per suite / Per pipeline"; if it exists "reuse by name / skip / make new"; after the tests "keep / delete". Status is
   always a badge plus a word (Healthy, Flaky · 3 of 10, Slow, Failed, Not run yet; Reused, Created, Retried, Failed).
-- Pages (`src/ui/arrange/app.ts`, top `sj-tabs#page-tabs`, hash `#arrangements` / `#blueprint` / `#runs` /
-  `#insights`): Insights (`insights-page.ts`: the pipeline chart from `pipelineSeries` with a table view, `flakySteps`
-  over every saved arrange run, `suggestions` with a detail panel and Open in blueprint; "See why" on Arrangements
-  opens it), Arrangements (`arrangements-page.ts`), Blueprint (`blueprint-page.ts`) and Arrange runs (`run-page.ts` in
-  `#arrange-run`: waves of step cards, the timeline, the sentence, "Handed to the tests", opening request and result
-  files). Its model is `src/core/arrange/summary.ts` (`runView`, pure, from a run's events). The run tools
-  (`index.html`'s `#run-details`, driven by `main.ts`) are its Details: hidden until the dev-only Details button, never a
-  top-level tab. Simple mode (the global switch) shows the simple sentence and hides the timeline and Details.
+- Authoring pages (behind "Later: authoring"): Insights (`insights-page.ts`: the pipeline chart from
+  `pipelineSeries` with a table view, `flakySteps` over every saved arrange run, `suggestions` with a detail panel and
+  Open in blueprint; "See why" on Arrangements opens it), Arrangements (`arrangements-page.ts`; "Latest run" and
+  "Arrange now" open the run view) and Blueprint (`blueprint-page.ts`). The handover model is
+  `src/core/arrange/summary.ts` (`runView`, pure, from a run's events).
 - A run from a request leaves `settings.pipeline` out (the request's pipeline is the caller's label), so it stays out of
   the pipeline series. An opened result with events is saved as a run too (`source: "recorded"`).
 - Blueprint editing is `src/core/arrange/edit.ts` (pure): `treeRows` shows a block's own items under the node that uses

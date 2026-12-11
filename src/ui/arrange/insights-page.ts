@@ -37,14 +37,21 @@ export class InsightsPage {
     );
   }
 
-  #chart(series: PipelinePoint[]): HTMLElement {
+  /** The Trend tab of a run: arrange time per pipeline and the steps that fail now and then (no suggestions). */
+  renderTrend(root: HTMLElement): void {
+    const { arrangements, metas, flaky } = this.#app.state;
+    const series = pipelineSeries(arrangements, metas).slice(-BARS);
+    root.replaceChildren(el("div", { class: "ins-top" }, this.#chart(series, () => this.renderTrend(root)), this.#flaky(flaky)));
+  }
+
+  #chart(series: PipelinePoint[], rerender: () => void = () => this.render()): HTMLElement {
     const box = el("section", { class: "panel ins-chart", attrs: { "aria-label": "Arrange time per pipeline" } });
     const first = series[0];
     const last = series[series.length - 1];
     const toggle = el("button", { class: "linklike", text: this.#tableView ? "Show the chart" : "Show as a table", attrs: { type: "button" } });
     toggle.addEventListener("click", () => {
       this.#tableView = !this.#tableView;
-      this.render();
+      rerender();
     });
     box.append(
       el(
