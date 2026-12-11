@@ -13,9 +13,12 @@ their actors), described once as a blueprint, arranged in waves, and handed to t
   retried or failed, and the tests get named handles (`env.users.reporter`, `env.cases[0]`).
 
 The pages: **Arrangements** (every arrangement per suite with its tests, resources, reuse, last ten times, time and
-health; the blocks; New arrangement; import and export as a `resourcegraph.arrange` JSON file) and **Arrange runs** (a
-saved run in the run tools below: steps, instances, hierarchy, large graph, waterfall, timing and runs). A first visit
-gets a simulated history of ten pipelines, so there is something to look at.
+health; the blocks; New arrangement; import and export as a `resourcegraph.arrange` JSON file), **Blueprint** (the
+editable tree: add, remove, indent, move, insert a block; the selected item's properties with the reuse chips and what
+they mean; the expected time from the last run's call times; "In a test" in TypeScript and C#; Arrange now against the
+simulated API, in a simulated test environment that keeps shared items per suite and pipeline until New pipeline) and
+**Arrange runs** (a saved run in the run tools below: steps, instances, hierarchy, large graph, waterfall, timing and
+runs). A first visit gets a simulated history of ten pipelines, so there is something to look at.
 
 Underneath it is still the run tool it grew from: a graph of resources built live by many asynchronous calls, with live
 counters, a waterfall of every call, statistics per kind, and a ranking of where making calls faster would shorten the

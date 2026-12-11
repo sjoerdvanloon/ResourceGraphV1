@@ -207,7 +207,8 @@ export function resolve(arrangement: Pick<Arrangement, "nodes">, blocks: readonl
   const visit = (raw: BlueprintNode, depth: number, parent: ResolvedNode | undefined, inBlock: string | undefined): void => {
     let node = raw;
     let fromBlock = inBlock;
-    let children = raw.children ?? [];
+    const children = raw.children ?? [];
+    let blockChildren: BlueprintNode[] = [];
     if (raw.block) {
       const block = blockById.get(raw.block);
       if (!block) {
@@ -221,7 +222,7 @@ export function resolve(arrangement: Pick<Arrangement, "nodes">, blocks: readonl
       const base = block.node;
       const overrides = Object.fromEntries(Object.entries(raw).filter(([k, v]) => v !== undefined && k !== "children" && k !== "block"));
       node = { ...base, ...overrides };
-      children = [...(base.children ?? []), ...(raw.children ?? [])];
+      blockChildren = base.children ?? [];
       fromBlock = block.id;
     }
     const name = node.label || node.id;
@@ -271,7 +272,9 @@ export function resolve(arrangement: Pick<Arrangement, "nodes">, blocks: readonl
     };
     nodes.push(resolved);
     byId.set(resolved.id, resolved);
-    for (const child of children) visit(child, depth + 1, resolved, fromBlock);
+    // A block's own items belong to the block; items the arrangement adds under it do not.
+    for (const child of blockChildren) visit(child, depth + 1, resolved, fromBlock);
+    for (const child of children) visit(child, depth + 1, resolved, inBlock);
   };
   for (const node of arrangement.nodes) visit(node, 0, undefined, undefined);
 

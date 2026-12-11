@@ -145,7 +145,7 @@ export class ArrangementsPage {
         form.hidden = true;
         this.#suite = "All";
         this.status(`Created "${name}" in ${suite}.`);
-        this.render();
+        this.#app.openBlueprint(arrangement.id);
       });
     });
     return form;
@@ -240,6 +240,10 @@ export class ArrangementsPage {
   #row(s: ArrangementStats): HTMLTableRowElement {
     const a = s.arrangement;
     const latest = s.runs[s.runs.length - 1];
+    const name = el("button", { class: "linkish arr-name", text: a.name, title: "Open its blueprint", attrs: { type: "button" } });
+    name.addEventListener("click", () => this.#app.openBlueprint(a.id));
+    const blueprint = el("button", { class: "small", text: "Blueprint", attrs: { type: "button" } });
+    blueprint.addEventListener("click", () => this.#app.openBlueprint(a.id));
     const open = el("button", { class: "small", text: "Latest run", attrs: { type: "button" } });
     open.disabled = !latest;
     open.addEventListener("click", () => latest && void this.#app.deps.openRun(latest.id).then(() => this.#app.show("runs")));
@@ -247,7 +251,7 @@ export class ArrangementsPage {
     return el(
       "tr",
       {},
-      el("td", {}, el("strong", { text: a.name }), el("p", { class: "hint", text: errors.length ? `Cannot be arranged: ${errors[0]}` : (a.description ?? "") }), el("div", { class: "arr-row-actions" }, open)),
+      el("td", {}, name, el("p", { class: "hint", text: errors.length ? `Cannot be arranged: ${errors[0]}` : (a.description ?? "") }), el("div", { class: "arr-row-actions" }, blueprint, open)),
       el("td", { text: String(a.tests) }),
       el("td", { class: "col-resources", text: String(s.resources) }),
       el("td", { class: "col-reuse", text: REUSE_LABELS[s.reuse] }),
