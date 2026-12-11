@@ -94,6 +94,23 @@ export interface TestEnded extends Base {
   got?: string;
   result: TestResult;
 }
+/**
+ * An arrange run: one item is settled. `key` is the item (`cases#0`, also its resource id), `node` its blueprint node,
+ * `name` its final name and `externalId` the id the test API gave it. `action`: created, reused (found by name, or
+ * skipped because it was there: `via`) or failed.
+ */
+export interface ArrangeItem extends Base {
+  event: "arrange.item";
+  key: string;
+  node: string;
+  kind: string;
+  name: string;
+  externalId?: string;
+  action: ItemAction;
+  via?: "lookup" | "skip";
+}
+export const ITEM_ACTIONS = ["created", "reused", "failed"] as const;
+export type ItemAction = (typeof ITEM_ACTIONS)[number];
 export interface CallSucceeded extends Base {
   event: "call.succeeded";
   call: string;
@@ -146,7 +163,8 @@ export type GraphEvent =
   | RunInfo
   | StepStarted
   | StepEnded
-  | TestEnded;
+  | TestEnded
+  | ArrangeItem;
 
 export type EventName = GraphEvent["event"];
 export const EVENT_NAMES: readonly EventName[] = [
@@ -162,6 +180,7 @@ export const EVENT_NAMES: readonly EventName[] = [
   "step.started",
   "step.ended",
   "test.ended",
+  "arrange.item",
 ];
 
 const MAX_BATCH = 1000;
@@ -258,6 +277,13 @@ export function parseEvent(input: unknown, now: () => number = Date.now): ParseR
       case "resource.ready":
         need("id");
         break;
+      case "arrange.item":
+        need("key");
+        need("node");
+        need("kind");
+        need("name");
+        need("externalId", false);
+        break;
       case "test.ended":
         need("test");
         need("got", false);
@@ -337,6 +363,14 @@ export function parseEvent(input: unknown, now: () => number = Date.now): ParseR
       if (typeof o.revision !== "number" || !Number.isInteger(o.revision) || o.revision < 0)
         return { ok: false, error: `"revision" must be a whole number` };
       event.revision = o.revision;
+    }
+  }
+  if (name === "arrange.item") {
+    if (!(ITEM_ACTIONS as readonly unknown[]).includes(o.action)) return { ok: false, error: `"action" must be one of ${ITEM_ACTIONS.join(", ")}` };
+    event.action = o.action;
+    if (o.via !== undefined) {
+      if (o.via !== "lookup" && o.via !== "skip") return { ok: false, error: `"via" must be lookup or skip` };
+      event.via = o.via;
     }
   }
   if (name === "test.ended") {

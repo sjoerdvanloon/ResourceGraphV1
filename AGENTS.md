@@ -31,6 +31,11 @@ untouched. Static site, no server, no accounts, no secrets.
   simulated history of ten pipelines (`seedHistory`; localStorage `resourcegraph.arrange.seeded`).
 - Import and export: one JSON file `{ format: "resourcegraph.arrange", version: 1, arrangements, blocks }`
   (`parseArrangeFile` checks untrusted input and trims every string).
+- The request/result contract with a calling system is `contract.ts` (version 1, JSON Schemas in `public/schemas/`,
+  written by `npm run schemas`). A change to it is a new version, never an edit of version 1. Names are deterministic;
+  with a request's `Naming` they are unique per run (`uniqueName`: per-test items get the run tag, shared items the
+  pipeline). Every arrange run reports each settled item as an `arrange.item` event (final name, external id, action),
+  so a result can always be rebuilt from the events (`resultFromEvents`).
 - Insights (`src/core/arrange/insights.ts`) never guesses: every suggestion's saving is a replay of the newest recorded
   runs (exact recorded call times) without the change minus with it. Flaky steps are nodes whose calls were retried or
   failed, with the most common error.
@@ -167,6 +172,61 @@ until then):
 - Comparing runs across people or machines then becomes a query over `runs.summary` plus `compareRuns` on two
   fetched runs. A per-call table (kind, queued, ready, start, end) can be added later as a materialised view if
   cross-run statistics need SQL.
+
+## Later: running as a service
+
+Not built yet: the site stays a static page with no server in this round. The plan, so today's code fits it:
+
+- **The contract** is `src/core/arrange/contract.ts` (README, "Arrange request and result"): an `ArrangeRequest`
+  comes in, an `ArrangeResult` goes back with the final names and external ids. Both are versioned and have JSON
+  Schemas in `public/schemas/`. The site already opens both as files: a request shows its plan with the final names
+  before anything runs; a result (with its events) shows the run and what was handed over.
+- **API**, on the same domain:
+  - `POST /api/arrange` takes an ArrangeRequest, checks it with `parseArrangeRequest`, stores it, queues a job and
+    answers `202 Accepted` with `{ runId, status: "queued" }` and a `Location` header. The same `requestId` again returns
+    the same run (idempotent).
+  - `GET /api/arrange/:id` returns the ArrangeResult so far (`queued`, `running`, `ready`, `failed`, `cleaned-up`).
+  - `GET /api/arrange/:id/events` streams the run's events as server-sent events. It is the same event format the
+    site's Live tab already reads, so the site shows a background run live without changes.
+  - `DELETE /api/arrange/:id` tears down what the run made with cleanup `delete` (or everything, with `?all=1`) and
+    sets the status to `cleaned-up`.
+  - When the request has a `callback`, the result is also posted there when it is ready or failed.
+- **Queue and workers.** A jobs table with leases, using [JobKit](https://github.com/sjoerdvanloon/ArchitectureV1/blob/main/docs/JobKit.md).
+  The owner's job library has guarded status writes, lease tokens and resume, so a crashed worker's run is picked up
+  again. A worker runs the headless runner (`runArrangement`, see the recorder) unchanged: it has no DOM and no
+  browser APIs. It writes each event to `run_events` as it goes; the SSE route tails that table.
+- **PostgreSQL**, building on the runs plan above (`runs`, `run_events`):
+  ```sql
+  create table arrange_requests (
+    id uuid primary key, request_id text not null, caller text not null,   -- the calling system (its AppKeys key)
+    body jsonb not null, received_at timestamptz not null default now(), unique (caller, request_id));
+  -- runs gets: request uuid references arrange_requests, status text, environment text, started_at, ended_at
+  create table arrange_resources (
+    run_id uuid not null references runs (id) on delete cascade, key text not null, node text not null,
+    kind text not null, name text not null, external_id text, action text not null, scope_key text not null,
+    cleanup text not null, deleted_at timestamptz, primary key (run_id, key));
+  create index arrange_resources_by_scope on arrange_resources (scope_key, kind, name);  -- "already there" lookups
+  create table arrangements (id text primary key, body jsonb not null, revision integer not null, updated_at timestamptz);
+  create table blocks (id text primary key, body jsonb not null, updated_at timestamptz);
+  ```
+  `ArrangeStore` and `RunStore` get PostgreSQL implementations next to the IndexedDB ones.
+- **Adapters per environment.** For each test environment there is a configuration naming the adapter set (the
+  `create` / `findByName` / `delete` calls per kind) and its base URL. Its secrets (the test API's client id and secret)
+  live in Infisical, are read from the environment as `ARRANGE_ENV_<NAME>_…` and are checked at start. They never come
+  in a request (`parseArrangeRequest` refuses fields that look like secrets) and never go in a result or an event.
+- **Service-to-service auth: AppKeys.** ArchitectureV1's [AppReg](https://github.com/sjoerdvanloon/ArchitectureV1/blob/main/docs/AppReg.md)
+  is an embedded OAuth engine for access *a person delegates* (PKCE, device code, refresh tokens tied to an account),
+  and its spec keeps machine-to-machine grants out of scope. [AppKeys](https://github.com/sjoerdvanloon/ArchitectureV1/blob/main/docs/AppKeys.md)
+  is the owner's kit for server-to-server credentials: `Bearer` keys with a prefix, stored as a SHA-256 hash and
+  compared in constant time, with scopes, expiry, rotation and revocation, and an admin section. So a calling pipeline
+  gets an AppKeys key (prefix `rgk_`, scopes `arrange:run`, `arrange:read`, `arrange:teardown`), kept in its own
+  secrets store. A developer's local script that acts for a person can use AppReg's device code later, if that is ever
+  needed.
+- **Once it has a server**, the app gets the owner's default modules: SignInKit with its developer mode (people sign in
+  to edit arrangements; the Google and ChatGPT sign-in only in production), ErrorLog (capture policy registered through
+  its API after each deploy), FeedbackKit and HealthKit (a health route that checks the database and the queue). Its
+  settings go to `.env.example` and Infisical, and its page and the integration matrix in ArchitectureV1 are updated in
+  the same piece of work.
 
 ## Rules for changes
 

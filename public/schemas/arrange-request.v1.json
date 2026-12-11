@@ -1,0 +1,148 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://resourcegraph.sjoerdvanloon.nl/schemas/arrange-request.v1.json",
+  "title": "Resource Graph arrange request, version 1",
+  "type": "object",
+  "required": [
+    "format",
+    "version",
+    "requestId",
+    "arrangement",
+    "scope",
+    "environment"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "format": {
+      "const": "resourcegraph.arrange-request"
+    },
+    "version": {
+      "const": 1
+    },
+    "requestId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$"
+    },
+    "arrangement": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": [
+            "inline"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "inline": {
+              "type": "object",
+              "description": "An arrangement as in the resourcegraph.arrange file format",
+              "required": [
+                "id",
+                "name",
+                "suite",
+                "nodes"
+              ]
+            },
+            "blocks": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "id",
+                  "node"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "ref"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "ref": {
+              "type": "object",
+              "required": [
+                "id"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$"
+                },
+                "revision": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "scope": {
+      "type": "object",
+      "required": [
+        "pipeline"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "pipeline": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$"
+        },
+        "suite": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "test": {
+          "type": "string",
+          "maxLength": 200
+        }
+      }
+    },
+    "environment": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$"
+    },
+    "options": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "concurrency": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 64
+        },
+        "retries": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10
+        },
+        "cleanup": {
+          "enum": [
+            "blueprint",
+            "keep",
+            "delete"
+          ]
+        }
+      }
+    },
+    "callback": {
+      "type": "object",
+      "required": [
+        "url"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "url": {
+          "type": "string",
+          "format": "uri",
+          "pattern": "^https://"
+        }
+      }
+    }
+  }
+}
