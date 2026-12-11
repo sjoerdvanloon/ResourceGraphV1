@@ -3,7 +3,8 @@
 Watch a graph of resources build up live while many asynchronous calls discover them. A call resolves a resource; a
 resource can have children and dependencies, which start further calls. Resources are coloured by state (pending,
 in progress, done, failed), and the page keeps live counters: calls in flight, done and failed, retries, throughput
-and the critical chain.
+and the critical path. It is also a tool for timing resource creation: a waterfall of every call, statistics per
+kind, and a ranking of where making calls faster would shorten the whole run most.
 
 Live at **https://resourcegraph.sjoerdvanloon.nl** (also `https://resourcegraphv1.vercel.app`). A static site: no
 server, no accounts, nothing leaves your browser.
@@ -52,6 +53,36 @@ concurrent calls. The prototype repository is unchanged; no code was copied over
   edges coloured by their state; click one for its details. Cases connect back to their reporter and handler. A tall
   layer wraps into columns, labels show once the rows are far enough apart (zoom in for them on big runs), and any kind
   can be collapsed into one node with a count. The layout is recomputed a few times a second while a run builds up.
+- **Waterfall**: every call on one time axis, grouped by kind: a thin line while it waits for its dependencies, a light
+  bar while it waits for a free slot, a solid bar while it runs (a red tick per retry). Calls on the critical path are
+  outlined; "Critical path only" hides the rest. Hover for the times, click for the details.
+- **Timing**: the makespan, the concurrency, and per kind the number of calls, total, mean and p95 duration, the mean
+  wait for dependencies and for a slot, and the time on the critical path. Above it, **where speeding up helps most**
+  (below).
+
+The **critical path** (the counter at the top; click it to highlight it in both graphs) starts at the call that
+finished last and walks back through whatever held each call up: the dependency that finished last, or, when the call
+then still waited for a slot, the call that freed that slot.
+
+### Where speeding up helps most
+
+For each kind, and for the longest single calls on the critical path, the timing tab makes those calls X% faster
+(10–90%, default 50%) and schedules the recorded run again: the same dependency graph, the same concurrency, each call
+starting as soon as what it needs is done and a slot is free (in the order they became ready). The rows are ranked by
+the time saved. Two grey reference rows show every call faster, and twice the concurrency.
+
+What it can and cannot tell:
+
+- It compares with the same model run at the recorded speeds (shown next to the recorded makespan; for the simulator
+  they match), so the scheduling model's own error mostly cancels out.
+- Dependencies are what the run waited for: a `depends` edge the run did not wait for (the call started before the
+  other finished) is not a constraint. A call asked for within 10 ms after another finished is taken to follow it (a
+  script awaiting one call before the next); a longer unexplained gap is kept as a fixed delay.
+- Retries and back-off are part of a call's duration and get faster with it. Failures are not made less likely.
+- A queue that hands out slots first come, first served can get slower when some calls get faster (they change the
+  order); the table shows that as "slower" rather than hiding it.
+- Batch calls are one call: making a kind faster makes its batches faster.
+- The concurrency comes from the run (`run.info`); when it is missing, the peak number of calls in flight is used.
 
 ## Event format, version 2
 
@@ -94,8 +125,6 @@ any more it is failed if one of its calls failed, else done. A call or edge that
 counted as ignored. In an NDJSON log, blank lines and lines starting with `#` or `//` are skipped and a bad line is
 reported by number without losing the rest; the log is sorted by `ts` before replay.
 
-The **critical chain** is the path from the root to the resource whose call finished last: in a discovery graph each
-child's call starts after its parent's ended, so that path decided when everything was done.
 
 ## Choices
 

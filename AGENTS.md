@@ -34,6 +34,10 @@ Shared modules and practices: see [ArchitectureV1](https://github.com/sjoerdvanl
 - `src/core/layered.ts` — the hierarchy layout: link kinds (resources that only join two others) become edges, kinds
   get layers by the longest path in the graph of kinds, nodes are ordered by their neighbours' height, tall layers wrap
   into columns that suit the screen's aspect, and collapsed kinds merge into one node with a count.
+- `src/core/timing.ts` — calls as tasks (queued, ready, start, end, predecessors, lag), the critical path, per-kind
+  statistics, `reschedule` (list scheduling of the recorded DAG with a concurrency limit) and `impact` (each kind and
+  the longest critical calls X% faster, ranked by time saved). The README's "Where speeding up helps most" states the
+  model and its limits; keep them in step.
 - `src/core/replay.ts` — playback on the log's own clock: speed, seek, rewind; going back means rebuilding.
 - `src/core/ndjson.ts` — NDJSON and live-message parsing (bad lines reported by number) and `toNdjson`.
 - `src/core/sim/` — `engine.ts` is a discrete-event simulation (queue, concurrency limit, latency, failure, retries with
@@ -47,6 +51,8 @@ Shared modules and practices: see [ArchitectureV1](https://github.com/sjoerdvanl
 - `src/ui/hierarchy-view.ts` — a second sigma.js view on its own graph, drawn from `layeredLayout` (diffed, so only
   what changed is touched) at most every 300 ms while the hierarchy tab is shown; labels appear once rows are 14 px
   apart; link edges are clickable.
+- `src/ui/waterfall.ts` (a canvas that paints only the rows in view) and `src/ui/timing-panel.ts` (the timing tab's
+  tables); `main.ts` recomputes the timeline at most once a second and the impact only while the timing tab is open.
 - `src/ui/details.ts` (node details, calls and attempts on a timeline), `src/ui/live.ts` (WebSocket / SSE),
   `src/main.ts` (wiring, frame loop, panels), `src/style.css`.
 

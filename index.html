@@ -25,7 +25,7 @@
       <sj-stat id="stat-done" label="Done" value="0" tone="good" note="calls succeeded"></sj-stat>
       <sj-stat id="stat-failed" label="Failed" value="0" tone="bad" note="0 retries"></sj-stat>
       <sj-stat id="stat-throughput" label="Throughput" value="0" note="calls/s, last 5 s"></sj-stat>
-      <sj-stat id="stat-chain" label="Critical chain" value="–" href="#critical" note="nothing finished yet"></sj-stat>
+      <sj-stat id="stat-chain" label="Critical path" value="–" href="#critical" note="nothing finished yet"></sj-stat>
     </sj-stats>
 
     <main class="layout">
@@ -93,7 +93,7 @@
 
       <section class="graph-area" aria-label="Graph">
         <sj-tabs id="view-tabs"></sj-tabs>
-        <div class="filters">
+        <div class="filters graph-only">
           <sj-toggle-group id="state-filter" shape="pill"></sj-toggle-group>
           <sj-toggle-group id="type-filter" shape="pill"></sj-toggle-group>
         </div>
@@ -101,18 +101,46 @@
           <span class="hint">Collapse a kind into one node with a count:</span>
           <sj-toggle-group id="collapse-kinds" shape="pill"></sj-toggle-group>
         </div>
+        <div id="waterfall-tools" class="view-tools" hidden>
+          <sj-switch id="critical-only">Critical path only</sj-switch>
+          <ul class="legend inline" aria-label="Waterfall parts">
+            <li><span class="line wait-deps"></span>Waiting for dependencies</li>
+            <li><span class="bar wait-slot"></span>Waiting for a slot</li>
+            <li><span class="bar running"></span>Running (colour by result, red tick per retry)</li>
+            <li><span class="bar critical"></span>Critical path</li>
+          </ul>
+        </div>
         <div class="graph-wrap">
           <div id="graph" class="graph" role="img" aria-label="Graph of resources; choose a node for its details"></div>
           <div id="hierarchy" class="graph" role="img" aria-label="Resources in layers by kind; choose a node or a link for its details" hidden></div>
+          <div id="waterfall" class="graph waterfall" role="img" aria-label="Every call on a time axis, grouped by kind; choose a row for its details" hidden></div>
+          <section id="timing" class="graph timing" aria-label="Timing per kind and where speeding up helps most" hidden>
+            <sj-stats id="timing-stats" label="Run timing">
+              <sj-stat id="timing-makespan" label="Makespan" value="–" note="first ask to last finish"></sj-stat>
+              <sj-stat id="timing-concurrency" label="Concurrency" value="–" note=""></sj-stat>
+              <sj-stat id="timing-path" label="Critical path" value="–" note=""></sj-stat>
+              <sj-stat id="timing-calls" label="Calls" value="–" note=""></sj-stat>
+            </sj-stats>
+            <h3>Where speeding up helps most</h3>
+            <div class="knob faster">
+              <div class="knob-label"><span>Make calls faster by</span><output id="faster-output"></output></div>
+              <sj-range id="faster"></sj-range>
+            </div>
+            <table id="impact-table" class="table"></table>
+            <p class="hint" id="impact-method"></p>
+            <h3>Per kind</h3>
+            <table id="kind-table" class="table"></table>
+            <div class="buttons"><button id="show-path" type="button">Show the critical path on the graphs</button></div>
+          </section>
           <sj-empty id="graph-empty" heading="No resources yet">Start a simulation, load a log, connect to a stream or call <code>resourceGraph.emit()</code> in the console.</sj-empty>
-          <div class="graph-tools">
+          <div class="graph-tools graph-only">
             <sj-switch id="follow" class="large-only" checked>Follow</sj-switch>
             <button id="fit" type="button">Fit</button>
             <button id="clear-highlight" type="button" hidden>Show all</button>
             <button id="download" type="button">Download log</button>
             <button id="clear" type="button">Clear</button>
           </div>
-          <ul class="legend" aria-label="Colours">
+          <ul class="legend graph-only" aria-label="Colours">
             <li><span class="dot pending"></span>Pending</li>
             <li><span class="dot in_progress"></span>In progress</li>
             <li><span class="dot done"></span>Done</li>

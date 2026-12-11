@@ -418,6 +418,130 @@ button.small {
   min-width: 0;
 }
 
+.view-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 16px;
+}
+
+.legend.inline {
+  position: static;
+  padding: 0;
+  background: none;
+}
+
+.bar {
+  width: 16px;
+  height: 8px;
+  display: inline-block;
+  border-radius: 2px;
+}
+
+.bar.wait-slot {
+  background: color-mix(in srgb, var(--rg-pending) 45%, transparent);
+}
+
+.bar.running {
+  background: var(--rg-done);
+}
+
+.bar.critical {
+  border: 1.5px solid var(--rg-selected, var(--sj-ink));
+}
+
+.line.wait-deps {
+  width: 16px;
+  height: 1px;
+  background: var(--sj-muted);
+  display: inline-block;
+}
+
+.waterfall {
+  overflow: auto;
+}
+
+.waterfall-canvas {
+  position: sticky;
+  top: 0;
+  display: block;
+}
+
+.waterfall-tip {
+  position: absolute;
+  z-index: 5;
+  max-width: 330px;
+  padding: 6px 8px;
+  font-size: 0.78rem;
+  line-height: 1.35;
+  color: var(--sj-ink);
+  background: var(--sj-surface);
+  border: 1px solid var(--sj-border);
+  border-radius: var(--sj-control-radius, 6px);
+  pointer-events: none;
+}
+
+.timing {
+  overflow: auto;
+  padding: 12px 14px;
+}
+
+.timing h3 {
+  margin: 18px 0 6px;
+  font-size: 1rem;
+}
+
+.timing .faster {
+  max-width: 360px;
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.85rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.table th,
+.table td {
+  text-align: right;
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--sj-border);
+  white-space: nowrap;
+}
+
+.table th:first-child,
+.table td:first-child {
+  text-align: left;
+  white-space: normal;
+}
+
+.table th {
+  color: var(--sj-muted);
+  font-weight: 600;
+}
+
+.table tr.clickable {
+  cursor: pointer;
+}
+
+.table tr.clickable:hover td {
+  background: color-mix(in srgb, var(--sj-ink) 6%, transparent);
+}
+
+.saved-bar {
+  display: inline-block;
+  height: 8px;
+  margin-right: 6px;
+  vertical-align: middle;
+  border-radius: 2px;
+  background: var(--rg-done);
+}
+
+.table .reference td {
+  color: var(--sj-muted);
+}
+
 .graph.pointing {
   cursor: pointer;
 }
