@@ -188,6 +188,11 @@ export class ArrangementsPage {
     const { arrangements, blocks, metas, suggestions } = this.#app.state;
     const total = this.#app.pipelineTotalMs();
     this.#sentence.textContent = total === undefined ? "" : topSentence(total, suggestions?.[0]);
+    if (total !== undefined && suggestions?.length) {
+      const why = el("button", { class: "linklike arr-why", text: "See why", attrs: { type: "button" } });
+      why.addEventListener("click", () => this.#app.seeWhy(0));
+      this.#sentence.append(" ", why);
+    }
 
     const suites = [...new Set(arrangements.map((a) => a.suite))].sort((a, b) => a.localeCompare(b));
     if (this.#suite !== "All" && !suites.includes(this.#suite)) this.#suite = "All";

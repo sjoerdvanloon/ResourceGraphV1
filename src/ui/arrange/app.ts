@@ -5,7 +5,7 @@ import type { SjTabs } from "@sjoerdvanloon/ui";
 import { type Arrangement, type Block } from "../../core/arrange/blueprint.ts";
 import { noteChange, usersOf } from "../../core/arrange/edit.ts";
 import { arrangementOf, arrangeRun, latestRuns, pipelineSeries, seedHistory } from "../../core/arrange/history.ts";
-import { suggestions, type Suggestion } from "../../core/arrange/insights.ts";
+import { flakySteps, suggestions, type FlakyStep, type RecordedRun, type Suggestion } from "../../core/arrange/insights.ts";
 import { emptyEnv, SimEnvironment, simulateArrangement, type EnvState } from "../../core/arrange/simulate.ts";
 import { MemoryArrangeStore, type ArrangeStore } from "../../core/arrange/store.ts";
 import type { GraphEvent } from "../../core/events.ts";
@@ -15,14 +15,16 @@ import { IndexedDbArrangeStore } from "../arrange-store-idb.ts";
 import { byId } from "../dom.ts";
 import { ArrangementsPage } from "./arrangements-page.ts";
 import { BlueprintPage } from "./blueprint-page.ts";
+import { InsightsPage } from "./insights-page.ts";
 import { RunPage, setDetails } from "./run-page.ts";
 
-export type PageName = "arrangements" | "blueprint" | "runs";
+export type PageName = "arrangements" | "blueprint" | "runs" | "insights";
 
 export const PAGES: { value: PageName; label: string }[] = [
   { value: "arrangements", label: "Arrangements" },
   { value: "blueprint", label: "Blueprint" },
   { value: "runs", label: "Arrange runs" },
+  { value: "insights", label: "Insights" },
 ];
 
 export interface ArrangeDeps {
@@ -41,6 +43,8 @@ export interface ArrangeState {
   metas: RunMeta[];
   /** Suggestions from the newest runs (worked out after the page shows). */
   suggestions: Suggestion[] | null;
+  /** Steps whose calls were retried or failed, over all saved arrange runs (worked out after the page shows). */
+  flaky: FlakyStep[] | null;
 }
 
 const SEEDED_KEY = "resourcegraph.arrange.seeded";
@@ -49,12 +53,13 @@ const ENV_KEY = "resourcegraph.arrange.env";
 export class ArrangeApp {
   readonly deps: ArrangeDeps;
   readonly store: ArrangeStore;
-  readonly state: ArrangeState = { arrangements: [], blocks: [], metas: [], suggestions: null };
+  readonly state: ArrangeState = { arrangements: [], blocks: [], metas: [], suggestions: null, flaky: null };
   page: PageName = "arrangements";
   readonly #tabs = byId<SjTabs>("page-tabs");
   readonly #arrangementsPage: ArrangementsPage;
   readonly #blueprintPage: BlueprintPage;
   readonly #runPage: RunPage;
+  readonly #insightsPage: InsightsPage;
   #openingNewest = false;
   readonly #events = new Map<string, readonly GraphEvent[]>();
   readonly #loading = new Set<string>();
@@ -71,6 +76,7 @@ export class ArrangeApp {
     this.#arrangementsPage = new ArrangementsPage(byId("page-arrangements"), this);
     this.#blueprintPage = new BlueprintPage(byId("page-blueprint"), this);
     this.#runPage = new RunPage(byId("arrange-run"), this);
+    this.#insightsPage = new InsightsPage(byId("page-insights"), this);
     this.#env = readEnv();
   }
 
@@ -89,7 +95,14 @@ export class ArrangeApp {
     else if (this.page === "runs") {
       if (!this.#runPage.runId && !this.#openingNewest) this.#openNewest();
       else this.#runPage.render();
-    }
+    } else if (this.page === "insights") this.#insightsPage.render();
+  }
+
+  /** Insights with one suggestion chosen ("See why" on Arrangements). */
+  seeWhy(index = 0): void {
+    this.#insightsPage.select(index);
+    this.show("insights");
+    window.scrollTo({ top: 0 });
   }
 
   openBlueprint(id: string, node?: string): void {
@@ -159,6 +172,30 @@ export class ArrangeApp {
       this.state.suggestions = [];
     }
     this.render();
+    await this.#refreshFlaky();
+  }
+
+  /** Reads every saved arrange run (events kept once read) for the flaky steps. */
+  async #refreshFlaky(): Promise<void> {
+    const all: RecordedRun[] = [];
+    for (const meta of this.state.metas) {
+      const id = arrangementOf(meta);
+      if (!id) continue;
+      let events = this.#events.get(meta.id);
+      if (!events) {
+        const run = await this.deps.runStore.get(meta.id);
+        if (!run) continue;
+        events = run.events;
+        this.#events.set(meta.id, events);
+      }
+      all.push({ arrangement: id, events });
+    }
+    try {
+      this.state.flaky = flakySteps(this.state.arrangements, this.state.blocks, all);
+    } catch {
+      this.state.flaky = [];
+    }
+    if (this.page === "insights") this.render();
   }
 
   /** Arranging per pipeline now: the newest pipeline's total. */

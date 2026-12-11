@@ -21,8 +21,12 @@ simulated API, in a simulated test environment that keeps shared items per suite
 waiting and creating per step; one plain sentence, or a simpler one in Simple mode; and "Handed to the tests": every
 handle with its final name and external id, and the tests with what each was given. Open an arrange request file to
 see its plan with the names it will get before anything runs, or a result file to see its run and handover. Details
-opens the run tools underneath: steps, instances, hierarchy, large graph, waterfall, timing and runs). A first visit
-gets a simulated history of ten pipelines, so there is something to look at.
+opens the run tools underneath: steps, instances, hierarchy, large graph, waterfall, timing and runs) and **Insights**
+(arrange time per pipeline over the saved runs, with a marker where a blueprint changed, also as a table; the steps
+that fail now and then, with how often and the most common error; and suggestions, biggest saving first: share per
+pipeline, make in batches, start per item, raise concurrency, arrange nightly. Each one's saving is worked out by
+replaying the newest runs with and without the change, and it comes with its risk and Open in blueprint). A first
+visit gets a simulated history of ten pipelines, so there is something to look at.
 
 Underneath it is still the run tool it grew from: a graph of resources built live by many asynchronous calls, with live
 counters, a waterfall of every call, statistics per kind, and a ranking of where making calls faster would shorten the
