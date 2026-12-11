@@ -14,6 +14,9 @@ import { renderDetails } from "./ui/details.ts";
 import { byId, duration, el, number, STATE_LABELS } from "./ui/dom.ts";
 import { GraphView, type Palette } from "./ui/graph-view.ts";
 import { HierarchyView } from "./ui/hierarchy-view.ts";
+import { renderTiming } from "./ui/timing-panel.ts";
+import { Waterfall } from "./ui/waterfall.ts";
+import { buildTimeline, criticalPath, impact, kindStats, type PathStep, type Timeline } from "./core/timing.ts";
 import { LiveConnection } from "./ui/live.ts";
 
 const style = document.createElement("style");
@@ -60,7 +63,7 @@ const hierarchy = new HierarchyView(hierarchyBox, store, readPalette(), { onSele
 
 // ---------------------------------------------------------------- views
 
-type ViewName = "large" | "hierarchy";
+type ViewName = "large" | "hierarchy" | "waterfall" | "timing";
 let activeView: ViewName = "large";
 const viewTabs = byId<SjTabs>("view-tabs");
 viewTabs.label = "View";
@@ -68,6 +71,8 @@ viewTabs.idPrefix = "view";
 viewTabs.items = [
   { value: "large", label: "Large graph" },
   { value: "hierarchy", label: "Hierarchy" },
+  { value: "waterfall", label: "Waterfall" },
+  { value: "timing", label: "Timing" },
 ];
 viewTabs.value = activeView;
 viewTabs.addEventListener("tab-change", (event) => showView(event.detail.value as ViewName));
@@ -75,17 +80,105 @@ viewTabs.addEventListener("tab-change", (event) => showView(event.detail.value a
 function showView(name: ViewName): void {
   activeView = name;
   viewTabs.value = name;
+  const graphs = name === "large" || name === "hierarchy";
   graphBox.hidden = name !== "large";
   hierarchyBox.hidden = name !== "hierarchy";
+  waterfallBox.hidden = name !== "waterfall";
+  byId("timing").hidden = name !== "timing";
   byId("hierarchy-tools").hidden = name !== "hierarchy";
+  byId("waterfall-tools").hidden = name !== "waterfall";
+  for (const node of document.querySelectorAll<HTMLElement>(".graph-only")) node.hidden = !graphs;
   for (const node of document.querySelectorAll<HTMLElement>(".large-only")) node.hidden = name !== "large";
   for (const node of document.querySelectorAll<HTMLElement>(".hierarchy-only")) node.hidden = name !== "hierarchy";
   if (name === "hierarchy") {
     hierarchy.resize();
     hierarchy.update(true);
     updateCollapse();
-  } else view.refresh();
+  } else if (name === "large") view.refresh();
+  else updateTiming(true);
 }
+
+// ---------------------------------------------------------------- timing
+
+const waterfallBox = byId("waterfall");
+const waterfall = new Waterfall(waterfallBox, store, readPalette(), { onSelect: (id) => select(id) });
+const fasterRange = byId<SjRange>("faster");
+let timing: { version: number; timeline: Timeline; path: PathStep[]; pathResources: string[] } | null = null;
+let impactKey = "";
+let lastTimingAt = 0;
+
+fasterRange.label = "Make calls faster by";
+fasterRange.min = 10;
+fasterRange.max = 90;
+fasterRange.step = 10;
+fasterRange.value = 50;
+function showFaster(value: number): void {
+  fasterRange.value = value;
+  byId("faster-output").textContent = `${fasterRange.value}%`;
+  fasterRange.valueText = `${fasterRange.value}%`;
+}
+showFaster(50);
+fasterRange.addEventListener("value-input", (event) => showFaster((event as CustomEvent<{ value: number }>).detail.value));
+fasterRange.addEventListener("value-change", (event) => {
+  showFaster(event.detail.value);
+  updateTiming(true);
+});
+byId<SjSwitch>("critical-only").addEventListener("switch-change", (event) => waterfall.setCriticalOnly(event.detail.checked));
+
+/** Recomputes the timeline (at most once a second while a run goes on) and redraws the timing views that are open. */
+function updateTiming(force = false): void {
+  const version = store.stats.events;
+  const now = performance.now();
+  let changed = false;
+  if (!timing || timing.version !== version) {
+    if (!force && now - lastTimingAt < 1000) return;
+    lastTimingAt = now;
+    const timeline = buildTimeline(store);
+    const path = criticalPath(timeline);
+    const pathResources = path.flatMap((s) => timeline.byId.get(s.task)?.resources ?? []);
+    timing = { version, timeline, path, pathResources };
+    changed = true;
+    const statChain = byId<SjStat>("stat-chain");
+    if (path.length) {
+      statChain.setAttribute("value", duration(timeline.makespan));
+      statChain.setAttribute("note", `${path.length} calls · show it`);
+    } else {
+      statChain.setAttribute("value", "–");
+      statChain.setAttribute("note", "nothing finished yet");
+    }
+  }
+  if (activeView === "waterfall" && (changed || force))
+    waterfall.setData(timing.timeline, timing.path.map((s) => s.task));
+  if (activeView === "waterfall" && force) waterfall.resize();
+  if (activeView === "timing") {
+    const key = `${version}:${fasterRange.value}`;
+    if (key !== impactKey) {
+      impactKey = key;
+      const tl = timing.timeline;
+      renderTiming(
+        tl.tasks.length
+          ? { timeline: tl, path: timing.path, kinds: kindStats(tl, timing.path), impact: impact(tl, { faster: fasterRange.value / 100 }) }
+          : null,
+        {
+          highlight: (ids) => {
+            highlight(ids);
+            showView("hierarchy");
+          },
+          select: (id) => select(id),
+        },
+      );
+    }
+  }
+}
+
+function showCriticalPath(): void {
+  updateTiming(true);
+  if (!timing?.pathResources.length) return;
+  highlight(timing.pathResources);
+  select(timing.pathResources[timing.pathResources.length - 1]);
+  if (activeView !== "large" && activeView !== "hierarchy") showView("hierarchy");
+}
+byId("show-path").addEventListener("click", showCriticalPath);
 
 const collapseToggle = byId<SjToggleGroup>("collapse-kinds");
 collapseToggle.label = "Collapse a kind into a count";
@@ -206,6 +299,7 @@ function frame(now: number): void {
     uiDirty = false;
     updateUi();
   }
+  if (!timing || timing.version !== store.stats.events) updateTiming();
   requestAnimationFrame(frame);
 }
 
@@ -230,14 +324,6 @@ function updateUi(): void {
   statFailed.setAttribute("note", `${number(s.retries)} retries`);
   const tp = store.throughput();
   statThroughput.setAttribute("value", tp >= 100 ? String(Math.round(tp)) : tp.toFixed(1));
-  const chain = store.criticalChain();
-  if (chain) {
-    statChain.setAttribute("value", duration(chain.durationMs));
-    statChain.setAttribute("note", `${chain.ids.length} resources deep · show it`);
-  } else {
-    statChain.setAttribute("value", "–");
-    statChain.setAttribute("note", "nothing finished yet");
-  }
   byId("graph-empty").hidden = s.resources > 0;
   updateFilters();
   if (activeView === "hierarchy") updateCollapse();
@@ -321,6 +407,7 @@ function select(id: string | null): void {
   selected = id;
   view.select(id);
   hierarchy.select(id);
+  waterfall.select(id);
   showDetails();
 }
 
@@ -344,11 +431,7 @@ function highlight(ids: string[] | null): void {
 
 statChain.addEventListener("click", (event) => {
   event.preventDefault();
-  const chain = store.criticalChain();
-  if (chain) {
-    highlight(chain.ids);
-    select(chain.ids[chain.ids.length - 1]);
-  }
+  showCriticalPath();
 });
 byId("clear-highlight").addEventListener("click", () => highlight(null));
 
@@ -386,6 +469,7 @@ darkSwitch.addEventListener("switch-change", (event) => {
   document.body.dataset.sjMode = event.detail.checked ? "dark" : "light";
   view.setPalette(readPalette());
   hierarchy.setPalette(readPalette());
+  waterfall.setPalette(readPalette());
 });
 
 // ---------------------------------------------------------------- source tabs

@@ -281,7 +281,7 @@ export class GraphView {
         return { visibility: "hidden" };
     }
     if (this.#highlight) {
-      const on = this.#highlight.has(source) && this.#highlight.has(target) && !attrs.depends;
+      const on = this.#highlight.has(source) && this.#highlight.has(target);
       return on ? { size: 3, color: this.#palette.selected, zIndex: 2 } : { color: this.#palette.faded, zIndex: 0 };
     }
     if (this.#selected && (source === this.#selected || target === this.#selected))
