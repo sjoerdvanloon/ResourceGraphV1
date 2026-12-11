@@ -57,7 +57,8 @@ untouched. Static site, no server, no accounts, no secrets.
 | `npm run check` | The gate: typecheck, lint, tests (fails on skipped or todo tests), settings check, build |
 | `npm run build` | `dist/` plus `dist/version.json` |
 | `npm run sample` | Rewrites `public/examples/sample.ndjson`; `tests/sample.test.ts` fails when it is out of date |
-| `npm run recorder` | Builds `public/recorder.mjs` from `recorder/recorder.ts`; `tests/recorder.test.ts` fails when it is out of date |
+| `npm run recorder` | Builds `public/recorder.mjs`, `arrange.mjs`, `arrange-contract.mjs` and `arrange-blueprint.mjs` (`MODULES` in `scripts/build-recorder.mjs`); `tests/recorder.test.ts` and `tests/arrange-runner.test.ts` fail when they are out of date |
+| `npm run schemas` | Writes `public/schemas/arrange-request.v1.json` and `arrange-result.v1.json` from `contract.ts`; `tests/arrange-contract.test.ts` fails when they are out of date |
 
 GitHub Actions is off for the owner's repos: `npm run check` is the gate. `.github/workflows/secrets.yml` (gitleaks)
 and `.github/dependabot.yml` are there for when Actions is back on.
@@ -122,7 +123,14 @@ Shared modules and practices: see [ArchitectureV1](https://github.com/sjoerdvanl
 - `recorder/recorder.ts` — the recorder for real scripts (no dependencies, no imports from `src/`): `create`, `batch`,
   nested `step`s, a concurrency limit, retries, file output and a server-sent-events server for the Live tab. Built
   into `public/recorder.mjs` by `scripts/build-recorder.mjs` (Node strips the types). `GraphStore.steps` holds the
-  steps (`step.started` / `step.ended`); calls carry `operation`, `collection` and `step`.
+  steps (`step.started` / `step.ended`); calls carry `operation`, `collection` and `step`. `record(event)` adds an
+  event of the caller's own; `info` adds fields to `run.info`.
+- `recorder/arrange.ts` — the headless arrange runner: `runArrangement(request, adapters, options)` plans with
+  `contract.ts`/`blueprint.ts`, calls the adapters per kind (`create`, `createMany`, `findByName`, `delete`) through the
+  recorder, one step per node and one call per item or batch (`attrs` node, kind, wave, like the simulator), reports
+  each item as `arrange.item` and returns `{ result, events, testEnded, teardown, close }`. No DOM, no browser APIs,
+  no dependencies: the later service's workers run it unchanged. The build rewrites its imports to the built files.
+  `tests/arrange-runner.test.ts` runs it against a simulated API that refuses duplicate names.
 - `src/core/runs.ts` (run format, `RunStore`, `MemoryRunStore`, import/export, `compareRuns`),
   `src/ui/run-store-idb.ts` (`IndexedDbRunStore`) and `src/ui/runs-panel.ts` (the Runs tab: the steps × runs matrix
   from `stepTotals(events, "collection", true)`, the list, and A and B in detail).
@@ -247,7 +255,8 @@ Not built yet: the site stays a static page with no server in this round. The pl
 - Settings: none. A new one goes into `settings.json` and `.env.example` in the same change; values would live in
   Infisical (project `resourcegraph`). There is no `.infisical.yaml` because there is no Infisical project yet.
 - `npm run sample` after changing the simulator, then commit the new sample; `npm run recorder` after changing the
-  recorder, then commit `public/recorder.mjs`.
+  recorder, the runner, `contract.ts` or `blueprint.ts`, then commit the built `public/*.mjs`; `npm run schemas` after
+  changing the contract's schemas.
 
 ## Deploy
 

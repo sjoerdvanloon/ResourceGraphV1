@@ -317,6 +317,89 @@ sealed class Recorder(string path, string run)
 Dependencies are an `edge.added` with `"kind":"depends"` from the resource to what it needs, written before its
 `resource.ready`; steps are `step.started` / `step.ended` around their calls, with `step` on each call.
 
+## Arranging for real tests: the runner
+
+`runArrangement(request, adapters, options)` arranges an [ArrangeRequest](#arrange-request-and-result-version-1)
+against your real test API and returns an ArrangeResult with the final names and external ids. It plans the request
+exactly like the site (waves, batches, start per item, names unique per run), calls your adapters through the recorder
+(so retries, concurrency and the event log come for free) and reports every item as an `arrange.item` event. It has no
+DOM, no browser APIs and no dependencies; the same code will run in the later service's workers. Source:
+[`recorder/arrange.ts`](recorder/arrange.ts). For plain JavaScript, download
+[`/arrange.mjs`](public/arrange.mjs), [`/arrange-contract.mjs`](public/arrange-contract.mjs),
+[`/arrange-blueprint.mjs`](public/arrange-blueprint.mjs) and [`/recorder.mjs`](public/recorder.mjs) into one folder.
+
+An adapter per kind says how it is made: `create(item)` returns the new id; optional `createMany(items)` for a node with
+a batch size, `findByName(name, item)` for items shared per suite or pipeline (found means reused, not made again) and
+`delete(id, item)` for teardown. Each `item` is plain data: `key`, `node`, `kind`, final `name`, `index`, the node's
+`attrs`, and `needs`, the items it belongs to with their ids (the group of a membership, the case of an actor).
+
+```ts
+import { readFileSync } from "node:fs";
+import { runArrangement, type Adapters } from "./arrange.ts"; // recorder/arrange.ts; ./arrange.mjs in plain JavaScript
+
+const api = (path: string, body?: unknown) =>
+  fetch(`${process.env.TEST_API_URL}${path}`, {
+    method: body === undefined ? "GET" : "POST",
+    headers: { Authorization: `Bearer ${process.env.TEST_API_TOKEN}`, "Content-Type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  }).then((r) => r.json());
+
+const adapters: Adapters = {
+  User: {
+    create: (u) => api("/users", { name: u.name }),                         // returns { id }
+    findByName: (name) => api(`/users?name=${encodeURIComponent(name)}`).then((l) => l[0]),
+    delete: (id) => fetch(`${process.env.TEST_API_URL}/users/${id}`, { method: "DELETE" }).then(() => {}),
+  },
+  Membership: {
+    create: (m) => api(`/groups/${m.needs.find((n) => n.kind === "Group")!.id}/members`, { user: m.name }),
+  },
+  // ... one per kind in the blueprint
+};
+
+// The site's Export gives the library file; the request is what your pipeline sends.
+const library = JSON.parse(readFileSync("resourcegraph-arrangements.json", "utf8"));
+const run = await runArrangement(
+  { format: "resourcegraph.arrange-request", version: 1, requestId: `ci-${process.env.BUILD_ID}-case-handling`,
+    arrangement: { ref: { id: "leave-request-team" } }, scope: { pipeline: process.env.BUILD_ID!, suite: "Case handling" },
+    environment: "test-03", options: { concurrency: 8, retries: 2 } },
+  adapters,
+  { library, file: "arrange.ndjson" },           // or serve: 5299 to watch it live in the site's Live tab
+);
+if (run.result.status !== "ready") throw new Error(run.result.errors.map((e) => e.message).join("\n"));
+const env = run.result.handles as any;           // env.users.reporter[0].name, .externalId
+// ... the tests; report each with run.testEnded("opens a leave request", "passed", "user-01-482")
+await run.teardown();                            // deletes what the blueprint marks "delete"; reused items stay
+```
+
+Save `{ ...run.result, events: run.events }` as a JSON file and open it on Arrange runs to see the run and what was
+handed over. Options: `library` (arrangements and blocks a `ref` can name), `known` (an earlier result's resources in
+the same pipeline, so "If it exists: skip" needs no call), `runId`, and the recorder's `file`, `serve`, `write`, `now`.
+
+**C# outline.** The contract is JSON, so a .NET test project can do the same without this code: read the request and
+the exported library, plan with the same rules, call the API, write the events and the result.
+
+```csharp
+public interface IKindAdapter
+{
+    Task<string> Create(AdapterItem item);
+    Task<IReadOnlyList<string>>? CreateMany(IReadOnlyList<AdapterItem> items) => null;
+    Task<string?> FindByName(string name, AdapterItem item) => Task.FromResult<string?>(null);
+    Task Delete(string id, AdapterItem item) => Task.CompletedTask;
+}
+
+public record AdapterItem(string Key, string Node, string Kind, string Name, int Index,
+    IReadOnlyDictionary<string, string> Attrs, IReadOnlyList<(string Node, string Kind, string Name, string Id)> Needs);
+
+// 1. Expand the arrangement: per node `count` items, names from the pattern ({n}, {nn}, {nnn}, {parent}), plus
+//    "-<run tag>" for per-test items and "-<pipeline>" for shared ones (run tag: FNV-1a of the request id, base 36,
+//    6 characters: see runTag in src/core/arrange/blueprint.ts). Waves are dependency depth.
+// 2. Per wave (or per item with "Start per item"): FindByName for shared items, else Create (CreateMany in batches),
+//    with a SemaphoreSlim(concurrency) and the retries; write call.started / call.retried / call.succeeded /
+//    call.failed and one arrange.item per item with the Recorder class above.
+// 3. Write the ArrangeResult: status, resources (key, node, kind, name, externalId, action, handle, index) and errors.
+// 4. After the tests, Delete in reverse wave order what was created with cleanup "delete".
+```
+
 
 ## Choices
 

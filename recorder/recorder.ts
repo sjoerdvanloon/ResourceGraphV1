@@ -33,6 +33,8 @@ export interface RecorderOptions {
   now?: () => number;
   /** Where the live server's address is printed; defaults to console.error. */
   log?: (message: string) => void;
+  /** More fields for the run's `run.info` event (an arrange run's `arrangement`, `suite`, `revision`, `scope`). */
+  info?: Record<string, string | number>;
 }
 
 export interface CreateOptions {
@@ -67,6 +69,8 @@ export interface Scope {
 export interface Recorder extends Scope {
   /** Every event so far, in order. */
   readonly events: readonly Record<string, unknown>[];
+  /** Writes an event of your own, stamped with the time: an arrange run's `arrange.item`, a test's `test.ended`. */
+  record(event: { event: string } & Record<string, unknown>): void;
   /** Resolves with the live stream's address once it listens (immediately with undefined without `serve`). */
   readonly ready: Promise<string | undefined>;
   /** Ends the live stream and stops the server. Calls still running keep their events in the file. */
@@ -259,7 +263,7 @@ export function createRecorder(options: RecorderOptions): Recorder {
     };
   }
 
-  emit({ event: "run.info", name: options.run.trim().slice(0, 120), source: "recorded", concurrency: Number.isFinite(limit) ? limit : undefined });
+  emit({ ...options.info, event: "run.info", name: options.run.trim().slice(0, 120), source: "recorded", concurrency: Number.isFinite(limit) ? limit : undefined });
 
   let server: HttpServer | null = null;
   let ready: Promise<string | undefined> = Promise.resolve(undefined);
@@ -320,6 +324,15 @@ export function createRecorder(options: RecorderOptions): Recorder {
     ...root,
     events,
     ready,
+    record(event) {
+      if (!event || typeof event.event !== "string" || !event.event) throw new Error('record needs an "event" name');
+      if (closed) throw new Error("The recorder is closed");
+      // The recorder stamps the version and the time itself.
+      const rest: Record<string, unknown> = { ...event };
+      delete rest.ts;
+      delete rest.v;
+      emit(rest);
+    },
     async close() {
       if (closed) return;
       closed = true;
