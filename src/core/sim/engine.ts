@@ -1,7 +1,7 @@
 // The simulator: a discrete-event simulation of many concurrent async calls that discover resources.
 // Each discovered resource waits in a queue for a free slot (the concurrency knob), then one call resolves it.
 // A call takes a random latency, may fail and be retried, and on success reveals the resource's children,
-// which queue for calls of their own. The output is ordinary version-1 events, so a run can be exported and replayed.
+// which queue for calls of their own. The output is ordinary events, so a run can be exported and replayed.
 // Pure TypeScript, no DOM, no timers: the caller moves the clock with `drainUntil`.
 import type { CallStarted, GraphEvent, ResourceDiscovered } from "../events.ts";
 import { mulberry32, type Rng } from "../rng.ts";
@@ -63,14 +63,41 @@ export interface SimResource {
   data: Record<string, string | number>;
 }
 
-/** What a scenario asks for: a new resource, or a link to one that is already known. */
+/**
+ * What a scenario asks for: a new resource, or a link to one that is already known. `parent` (an id) places a root
+ * spawn under a known resource in the discovery tree.
+ */
 export type Spawn =
-  | { type: string; label: string; id?: string; data?: Record<string, string | number>; dependsOn?: string[] }
+  | {
+      type: string;
+      label: string;
+      id?: string;
+      parent?: string;
+      data?: Record<string, string | number>;
+      dependsOn?: string[];
+    }
   | { existing: string };
+
+/** A scenario's own knob, for example how many users to create. */
+export interface ScenarioParam {
+  key: string;
+  label: string;
+  min: number;
+  max: number;
+  step: number;
+  value: number;
+  /** Groups knobs in the panel. */
+  group: "counts" | "latency" | "batch" | "other";
+}
+
+/** A batch call costs this much more per extra resource than a single call. */
+export const BATCH_OVERHEAD = 0.15;
 
 export interface ScenarioContext {
   rng: Rng;
   settings: SimSettings;
+  /** The scenario's own knobs (see `Scenario.params`), clamped. */
+  params: Readonly<Record<string, number>>;
   /** Resources discovered so far, by id. */
   resources: ReadonlyMap<string, SimResource>;
   /** Ids of the discovered resources per type, in discovery order. */
@@ -91,6 +118,18 @@ export interface Scenario {
   /** How much slower (>1) or faster (<1) a call for this resource is than `latencyMs`. */
   latencyFactor(resource: SimResource): number;
   callLabel(resource: SimResource): string;
+  /** Generic knobs the panel shows for this scenario; all of them when left out. */
+  knobs?: readonly (keyof SimSettings)[];
+  /** The scenario's own knobs. */
+  params?: readonly ScenarioParam[];
+  /** A resource waits until every resource in its `dependsOn` is created before it gets a slot (a creation script). */
+  waitForDependencies?: boolean;
+  /** The typical latency in ms of one call for this resource; replaces `latencyMs × latencyFactor`. */
+  baseLatency?(resource: SimResource, ctx: ScenarioContext): number;
+  /** Latency spread around the base, 0..1 (0.4 is ±40%); the default is a wide spread. */
+  jitter?(ctx: ScenarioContext): number;
+  /** Resources of this type created in one call, at most. */
+  batchSize?(type: string, ctx: ScenarioContext): number;
 }
 
 interface Action {
@@ -101,19 +140,30 @@ interface Action {
 
 interface Running {
   id: string;
-  resource: string;
+  resources: string[];
   attempt: number;
 }
+
+/** How far down the queue a batch call looks for more resources of its type. */
+const BATCH_WINDOW = 2000;
 
 export class Simulation {
   readonly scenario: Scenario;
   readonly settings: SimSettings;
   readonly t0: number;
+  readonly params: Readonly<Record<string, number>>;
   readonly resources = new Map<string, SimResource>();
   readonly byType = new Map<string, string[]>();
   #rng: Rng;
   #queue: string[] = [];
   #queueHead = 0;
+  /** Queued ids already taken by a batch call further up the queue. */
+  #taken = new Set<string>();
+  /** Per waiting resource: how many of its dependencies are not created yet. */
+  #waiting = new Map<string, number>();
+  #dependents = new Map<string, string[]>();
+  #created = new Set<string>();
+  #lost = new Set<string>();
   #heap: Action[] = [];
   #seq = 0;
   #calls = 0;
@@ -124,9 +174,10 @@ export class Simulation {
   #ids = new Map<string, number>();
 
   /** `t0` is the timestamp (ms) of simulated time zero; events carry `t0 + simulated ms`. */
-  constructor(scenario: Scenario, settings: Partial<SimSettings> = {}, t0 = 0) {
+  constructor(scenario: Scenario, settings: Partial<SimSettings> = {}, t0 = 0, params: Record<string, number> = {}) {
     this.scenario = scenario;
     this.settings = clampSettings({ ...scenario.defaults, ...settings });
+    this.params = clampParams(scenario, params);
     this.t0 = t0;
     this.#rng = mulberry32(this.settings.seed);
   }
@@ -146,6 +197,11 @@ export class Simulation {
 
   get done(): boolean {
     return this.#started && this.#heap.length === 0 && this.#running.size === 0 && this.queued === 0;
+  }
+
+  /** Resources waiting for their dependencies. */
+  get waiting(): number {
+    return this.#waiting.size;
   }
 
   /** Runs everything that happens up to simulated time `ms` and returns the events, in order. */
@@ -182,6 +238,7 @@ export class Simulation {
     return {
       rng: this.#rng,
       settings: this.settings,
+      params: this.params,
       resources: this.resources,
       byType: this.byType,
       remaining: Math.max(0, this.settings.maxNodes - this.resources.size),
@@ -198,7 +255,17 @@ export class Simulation {
 
   #start(): void {
     this.#started = true;
-    for (const spawn of this.scenario.roots(this.#ctx())) this.#spawn(spawn, undefined, undefined);
+    this.#emit({
+      event: "run.info",
+      ts: this.#ts(),
+      name: this.scenario.name,
+      source: "simulated",
+      concurrency: this.settings.concurrency,
+    });
+    for (const spawn of this.scenario.roots(this.#ctx())) {
+      const parent = "existing" in spawn || !spawn.parent ? undefined : this.resources.get(spawn.parent);
+      this.#spawn(spawn, parent, undefined);
+    }
     this.#pump();
   }
 
@@ -237,29 +304,111 @@ export class Simulation {
     if (parent) event.parent = parent.id;
     if (via) event.via = via;
     this.#emit(event);
+    const deps: string[] = [];
     for (const target of spawn.dependsOn ?? [])
-      if (this.resources.has(target) && target !== id)
+      if (this.resources.has(target) && target !== id && !deps.includes(target)) {
+        deps.push(target);
         this.#emit({ event: "edge.added", ts: this.#ts(), from: id, to: target, kind: "depends" });
+      }
+    if (!this.scenario.waitForDependencies) {
+      this.#queue.push(id);
+      return;
+    }
+    if (deps.some((d) => this.#lost.has(d))) {
+      this.#lose(id);
+      return;
+    }
+    const open = deps.filter((d) => !this.#created.has(d));
+    if (open.length === 0) {
+      this.#ready(id);
+      return;
+    }
+    this.#waiting.set(id, open.length);
+    for (const d of open) {
+      const list = this.#dependents.get(d);
+      if (list) list.push(id);
+      else this.#dependents.set(d, [id]);
+    }
+  }
+
+  /** Every dependency is created: the resource queues for a slot. */
+  #ready(id: string): void {
+    this.#waiting.delete(id);
+    this.#emit({ event: "resource.ready", ts: this.#ts(), id });
     this.#queue.push(id);
   }
 
+  /** A dependency failed, so this resource can never be created; neither can what waits on it. */
+  #lose(id: string): void {
+    if (this.#lost.has(id)) return;
+    this.#lost.add(id);
+    this.#waiting.delete(id);
+    this.#emit({ event: "resource.state", ts: this.#ts(), id, state: "failed" });
+    for (const next of this.#dependents.get(id) ?? []) this.#lose(next);
+    this.#dependents.delete(id);
+  }
+
+  #settled(id: string, ok: boolean): void {
+    if (!this.scenario.waitForDependencies) return;
+    if (!ok) {
+      this.#lost.add(id);
+      for (const next of this.#dependents.get(id) ?? []) this.#lose(next);
+      this.#dependents.delete(id);
+      return;
+    }
+    this.#created.add(id);
+    for (const next of this.#dependents.get(id) ?? []) {
+      const left = this.#waiting.get(next);
+      if (left === undefined) continue;
+      if (left <= 1) this.#ready(next);
+      else this.#waiting.set(next, left - 1);
+    }
+    this.#dependents.delete(id);
+  }
+
+  #take(): string | undefined {
+    while (this.#queueHead < this.#queue.length) {
+      const id = this.#queue[this.#queueHead++];
+      if (this.#taken.delete(id)) continue;
+      if (this.resources.has(id)) return id;
+    }
+    return undefined;
+  }
+
+  /** More queued resources of `type` for a batch call, in queue order. */
+  #batchMates(type: string, wanted: number): string[] {
+    const mates: string[] = [];
+    const end = Math.min(this.#queue.length, this.#queueHead + BATCH_WINDOW);
+    for (let i = this.#queueHead; i < end && mates.length < wanted; i++) {
+      const id = this.#queue[i];
+      if (this.#taken.has(id) || this.resources.get(id)?.type !== type) continue;
+      this.#taken.add(id);
+      mates.push(id);
+    }
+    return mates;
+  }
+
   #pump(): void {
-    while (this.#running.size < this.settings.concurrency && this.#queueHead < this.#queue.length) {
-      const resourceId = this.#queue[this.#queueHead++];
-      const resource = this.resources.get(resourceId);
-      if (!resource) continue;
-      const call: Running = { id: `c${++this.#calls}`, resource: resourceId, attempt: 1 };
+    while (this.#running.size < this.settings.concurrency) {
+      const resourceId = this.#take();
+      if (resourceId === undefined) break;
+      const resource = this.resources.get(resourceId) as SimResource;
+      const size = Math.max(1, Math.floor(this.scenario.batchSize?.(resource.type, this.#ctx()) ?? 1));
+      const ids = size > 1 ? [resourceId, ...this.#batchMates(resource.type, size - 1)] : [resourceId];
+      const call: Running = { id: `c${++this.#calls}`, resources: ids, attempt: 1 };
       this.#running.set(call.id, call);
+      const label = this.scenario.callLabel(resource);
       const event: CallStarted = {
         event: "call.started",
         ts: this.#ts(),
         call: call.id,
         resource: resourceId,
-        label: this.scenario.callLabel(resource),
+        label: ids.length > 1 ? `${label} (batch of ${ids.length})` : label,
       };
+      if (ids.length > 1) event.resources = ids;
       if (resource.parent) event.parent = resource.parent;
       this.#emit(event);
-      this.#schedule(call.id, this.#latency(resource));
+      this.#schedule(call.id, this.#latency(resource, ids.length));
     }
     // Compact the queue now and then so it does not keep every id ever queued.
     if (this.#queueHead > 4096 && this.#queueHead * 2 > this.#queue.length) {
@@ -268,10 +417,17 @@ export class Simulation {
     }
   }
 
-  #latency(resource: SimResource): number {
+  #base(resource: SimResource): number {
+    const own = this.scenario.baseLatency?.(resource, this.#ctx());
+    return own ?? this.settings.latencyMs * this.scenario.latencyFactor(resource);
+  }
+
+  #latency(resource: SimResource, batch = 1): number {
     const rng = this.#rng;
     const tail = rng() < 0.04 ? 3 + rng() * 3 : 1;
-    return Math.max(1, this.settings.latencyMs * this.scenario.latencyFactor(resource) * (0.35 + rng() * 1.3) * tail);
+    const jitter = this.scenario.jitter?.(this.#ctx());
+    const spread = jitter === undefined ? 0.35 + rng() * 1.3 : Math.max(0.05, 1 + jitter * (2 * rng() - 1));
+    return Math.max(1, this.#base(resource) * spread * tail * (1 + BATCH_OVERHEAD * (batch - 1)));
   }
 
   #schedule(call: string, delay: number): void {
@@ -281,23 +437,29 @@ export class Simulation {
   #finishAttempt(callId: string): void {
     const call = this.#running.get(callId);
     if (!call) return;
-    const resource = this.resources.get(call.resource);
+    const resource = this.resources.get(call.resources[0]);
     if (!resource) return;
     const failed = this.#rng() < this.settings.failureRate;
     if (failed && call.attempt <= this.settings.maxRetries) {
       call.attempt++;
       this.#emit({ event: "call.retried", ts: this.#ts(), call: call.id, attempt: call.attempt, error: this.#errorText() });
       // Back off a little longer each time, then try again.
-      const backoff = this.settings.latencyMs * 0.25 * 2 ** (call.attempt - 2);
-      this.#schedule(call.id, backoff + this.#latency(resource));
+      const unit = this.scenario.baseLatency ? this.#base(resource) : this.settings.latencyMs;
+      const backoff = unit * 0.25 * 2 ** (call.attempt - 2);
+      this.#schedule(call.id, backoff + this.#latency(resource, call.resources.length));
       return;
     }
     this.#running.delete(call.id);
     if (failed) {
       this.#emit({ event: "call.failed", ts: this.#ts(), call: call.id, error: this.#errorText() });
+      for (const id of call.resources) this.#settled(id, false);
     } else {
       this.#emit({ event: "call.succeeded", ts: this.#ts(), call: call.id });
-      for (const spawn of this.scenario.children(resource, this.#ctx())) this.#spawn(spawn, resource, call.id);
+      for (const id of call.resources) {
+        this.#settled(id, true);
+        const created = this.resources.get(id);
+        if (created) for (const spawn of this.scenario.children(created, this.#ctx())) this.#spawn(spawn, created, call.id);
+      }
     }
     this.#pump();
   }
@@ -309,6 +471,16 @@ export class Simulation {
     if (r < 0.9) return "429 Too Many Requests";
     return "connection reset";
   }
+}
+
+/** The scenario's own knobs: its defaults, overridden by `input` within each knob's range. */
+export function clampParams(scenario: Scenario, input: Record<string, number> = {}): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const p of scenario.params ?? []) {
+    const value = input[p.key];
+    out[p.key] = typeof value === "number" && Number.isFinite(value) ? Math.min(p.max, Math.max(p.min, value)) : p.value;
+  }
+  return out;
 }
 
 export function slug(text: string): string {

@@ -38,7 +38,7 @@ export interface ResourceGraphApi {
   help(): string;
 }
 
-export const HELP = `resourceGraph: send version-1 events to the graph.
+export const HELP = `resourceGraph: send version-2 events to the graph.
   resourceGraph.emit({event: "resource.discovered", id: "db", type: "Database"})   one event or an array
   resourceGraph.discover("api", "API", {parent: "db"})
   const call = resourceGraph.start("api")      starts a call for a resource, returns the call id
@@ -46,7 +46,7 @@ export const HELP = `resourceGraph: send version-1 events to the graph.
   resourceGraph.succeed("api") / resourceGraph.fail("api", "500")
   resourceGraph.edge("api", "db", "depends")
   resourceGraph.state("db", "done")            pending | in_progress | done | failed
-  resourceGraph.simulate("crawler", {maxNodes: 2000, concurrency: 32})   cloud | crawler | packages
+  resourceGraph.simulate("cases", {users: 200, concurrency: 16})   cases | cloud | crawler | packages
   resourceGraph.stop(), resourceGraph.clear(), resourceGraph.log(), resourceGraph.stats()
 The old ResourceManager names work too: updateResource, startResourceCreation, completeResourceCreation, ...`;
 

@@ -30,7 +30,12 @@ test("parseEvent says what is wrong", () => {
   const cases: [unknown, RegExp][] = [
     [null, /object/],
     [{ event: "nope" }, /"event" must be one of/],
-    [{ v: 2, event: "call.succeeded", call: "c" }, /version 2/],
+    [{ v: 3, event: "call.succeeded", call: "c" }, /version 3/],
+    [{ event: "call.started", call: "c", resources: [] }, /"resources"/],
+    [{ event: "call.started", call: "c", resources: ["a", ""] }, /"resources"/],
+    [{ event: "run.info", source: "guessed" }, /"source"/],
+    [{ event: "run.info", concurrency: 0 }, /"concurrency"/],
+    [{ event: "resource.ready" }, /"id" is missing/],
     [{ event: "resource.discovered", id: "a" }, /"type" is missing/],
     [{ event: "resource.state", id: "a", state: "sleeping" }, /"state"/],
     [{ event: "edge.added", from: "a", to: "a" }, /itself/],
@@ -65,7 +70,18 @@ test("parseNdjson reads a JSON array too, and toNdjson round-trips", () => {
   assert.equal(log.events.length, 2);
   const again = parseNdjson(toNdjson(log.events), now);
   assert.deepEqual(again.events, log.events);
-  assert.match(toNdjson(log.events), /^\{"v":1,"event":"call.started"/);
+  assert.match(toNdjson(log.events), /^\{"v":2,"event":"call.started"/);
+});
+
+test("version 2: batch calls, resource.ready and run.info are read, and version 1 lines still are", () => {
+  const v1 = parseEvent({ v: 1, event: "call.started", call: "c", resource: "a", ts: 1 }, now);
+  assert.ok(v1.ok);
+  const batch = parseEvent({ v: 2, event: "call.started", call: "c", resources: ["a", 7, "a"], ts: 1 }, now);
+  assert.deepEqual(batch.ok && batch.event, { event: "call.started", call: "c", resource: "a", resources: ["a", "7"], ts: 1 });
+  const ready = parseEvent({ v: 2, event: "resource.ready", id: "a", ts: 4 }, now);
+  assert.deepEqual(ready.ok && ready.event, { event: "resource.ready", id: "a", ts: 4 });
+  const info = parseEvent({ event: "run.info", name: "seed", source: "recorded", concurrency: 4, ts: 0 }, now);
+  assert.deepEqual(info.ok && info.event, { event: "run.info", name: "seed", source: "recorded", concurrency: 4, ts: 0 });
 });
 
 test("parseLiveMessage keeps arrival order and reads one event, an array or several lines", () => {
