@@ -178,6 +178,7 @@ code {
 input[type="number"],
 input[type="text"],
 input[type="url"],
+select,
 textarea {
   font: inherit;
   color: var(--sj-ink);
@@ -728,6 +729,498 @@ button.small {
   color: var(--sj-muted);
 }
 
+/* ---------------------------------------------------------------- simple mode */
+
+body.simple .dev-only,
+body:not(.simple) .simple-only {
+  display: none !important;
+}
+
+/* ---------------------------------------------------------------- run bar */
+
+.run-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 20px;
+  padding: 8px 14px;
+  background: var(--sj-surface);
+  border: var(--sj-border-width, 1px) solid var(--sj-border);
+  border-radius: var(--sj-card-radius, 8px);
+}
+
+.run-pickers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+
+.run-pickers .field.inline {
+  gap: 8px;
+}
+
+.run-pickers select {
+  width: auto;
+  max-width: min(360px, 70vw);
+}
+
+.run-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 16px;
+  flex: 1 1 320px;
+  font-size: 0.9rem;
+}
+
+.run-model {
+  flex: 1 1 100%;
+}
+
+.headline {
+  flex: 1 1 100%;
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: var(--sj-control-radius, 6px);
+  background: var(--sj-info-surface);
+  color: var(--sj-info-ink);
+  font-size: 0.95rem;
+}
+
+.headline:empty {
+  display: none;
+}
+
+.delta {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.delta.better {
+  color: var(--rg-done);
+}
+
+.delta.worse {
+  color: var(--rg-failed);
+}
+
+.delta.same {
+  color: var(--sj-muted);
+  font-weight: 400;
+}
+
+.chip-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+/* ---------------------------------------------------------------- steps and instances */
+
+/* Views that are a page of their own rather than a canvas: they grow with their content. */
+.graph-wrap:has(> .flow:not([hidden])) {
+  overflow: visible;
+  min-height: 0;
+}
+
+.graph.flow {
+  position: static;
+  padding: 12px;
+}
+
+/* In the steps and runs views the step details take the place of the node details. */
+@media (min-width: 761px) {
+  body.wide-view .layout {
+    grid-template-columns: minmax(270px, 320px) minmax(0, 1fr);
+  }
+}
+
+body.wide-view #details {
+  display: none;
+}
+
+.steps-layout {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  align-items: flex-start;
+}
+
+.steps-board-wrap {
+  flex: 999 1 560px;
+  min-width: 0;
+}
+
+.steps-board {
+  display: flex;
+  align-items: stretch;
+  overflow-x: auto;
+  padding-bottom: 4px;
+}
+
+.step-column {
+  flex: 1 1 0;
+  min-width: 150px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border: var(--sj-border-width, 1px) solid var(--sj-border);
+  border-radius: var(--sj-card-radius, 8px);
+  background: var(--sj-muted-surface);
+}
+
+.step-column h3 {
+  margin: 0;
+  font-size: 0.95rem;
+}
+
+.step-column > .hint {
+  margin: 0;
+  font-size: 0.76rem;
+}
+
+.step-arrow {
+  flex: none;
+  width: 22px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--sj-muted);
+}
+
+.step-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  min-height: 44px;
+  padding: 9px 10px;
+  text-align: left;
+  font: inherit;
+  color: var(--sj-ink);
+  background: var(--sj-surface);
+  border: 1px solid var(--sj-border);
+  border-radius: var(--sj-control-radius, 6px);
+  cursor: pointer;
+}
+
+.step-card:hover {
+  background: color-mix(in srgb, var(--sj-ink) 6%, var(--sj-surface));
+}
+
+.step-card:focus-visible {
+  outline: 2px solid var(--sj-focus);
+  outline-offset: 2px;
+}
+
+.step-card.critical {
+  border-width: 3px;
+}
+
+.step-card.rel-self {
+  border: 3px solid var(--sj-focus);
+  background: var(--sj-selected-surface);
+  color: var(--sj-selected-ink);
+}
+
+.step-card.rel-up {
+  border-color: var(--sj-info);
+}
+
+.step-card.rel-down {
+  border-color: var(--sj-warning);
+}
+
+.step-card sj-badge {
+  align-self: flex-start;
+  font-size: 0.72rem;
+}
+
+.step-head,
+.step-foot {
+  width: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 2px 8px;
+}
+
+.step-name {
+  font-weight: 700;
+  font-size: 0.88rem;
+  overflow-wrap: break-word;
+  min-width: 0;
+}
+
+.step-main {
+  font-size: 1.15rem;
+  font-weight: 700;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.step-foot {
+  font-size: 0.76rem;
+  color: var(--sj-muted);
+}
+
+.rel-self .step-foot {
+  color: inherit;
+}
+
+.result-bar {
+  display: flex;
+  width: 100%;
+  height: 6px;
+  border-radius: 3px;
+  overflow: hidden;
+  background: var(--rg-faded);
+}
+
+.result-bar .seg.done {
+  background: var(--rg-done);
+}
+
+.result-bar .seg.failed {
+  background: var(--rg-failed);
+}
+
+.result-bar .seg.running {
+  background: var(--rg-in_progress);
+}
+
+.steps-legend {
+  font-size: 0.8rem;
+}
+
+.step-details {
+  flex: 1 1 340px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  background: var(--sj-surface);
+  border: var(--sj-border-width, 1px) solid var(--sj-border);
+  border-radius: var(--sj-card-radius, 8px);
+}
+
+.step-details h2 {
+  margin: 0;
+  font-size: 1.25rem;
+}
+
+.step-details h3 {
+  margin: 6px 0 0;
+  font-size: 0.95rem;
+}
+
+.step-details .hint {
+  margin: 0;
+}
+
+.step-details sj-stats {
+  --sj-stat-min: 7rem;
+  --sj-stat-value-size: 1.15em;
+}
+
+.impact-line {
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: var(--sj-control-radius, 6px);
+  background: var(--sj-info-surface);
+  color: var(--sj-info-ink);
+  font-size: 0.88rem;
+}
+
+.history tr.current td {
+  background: var(--sj-selected-surface);
+  color: var(--sj-selected-ink);
+}
+
+.history tr.compared td {
+  background: var(--sj-muted-surface);
+}
+
+.history sj-badge {
+  font-size: 0.7rem;
+}
+
+.history {
+  font-size: 0.82rem;
+}
+
+.history th,
+.history td {
+  padding: 4px;
+}
+
+.history .run-name {
+  max-width: 8.5rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.history .run-cell .hint {
+  font-size: 0.74rem;
+}
+
+.history td.total-cell {
+  background: color-mix(in srgb, var(--sj-focus) var(--shade, 10%), transparent);
+}
+
+.step-details .instance-row {
+  grid-template-columns: minmax(0, 1fr) auto 48px 4rem;
+}
+
+.instance-list,
+.instance-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.instance-group {
+  margin-bottom: 14px;
+}
+
+.instance-group h3 {
+  margin: 0 0 4px;
+  font-size: 0.95rem;
+}
+
+.instance-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.6fr) 5.5rem minmax(40px, 1fr) 4.5rem;
+  gap: 8px;
+  align-items: center;
+  font: inherit;
+  font-size: 0.84rem;
+  color: var(--sj-ink);
+  text-align: left;
+}
+
+button.instance-row {
+  grid-template-columns: minmax(0, 1.6fr) 5.5rem minmax(40px, 1fr) 4.5rem 7.5rem;
+  min-height: 36px;
+  padding: 2px 6px;
+  background: transparent;
+  border: 0;
+  border-radius: var(--sj-control-radius, 6px);
+  cursor: pointer;
+}
+
+body.simple button.instance-row {
+  grid-template-columns: minmax(0, 1.6fr) 5.5rem minmax(40px, 1fr) 4.5rem;
+}
+
+button.instance-row:hover {
+  background: color-mix(in srgb, var(--sj-ink) 6%, transparent);
+}
+
+.instance-row .name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.instance-row sj-badge {
+  justify-self: start;
+  font-size: 0.72rem;
+}
+
+.instance-row .dur {
+  text-align: right;
+  color: var(--sj-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.bar-track {
+  display: flex;
+  height: 8px;
+  border-radius: 4px;
+  overflow: hidden;
+  background: var(--rg-faded);
+}
+
+.bar-fill {
+  background: var(--rg-done);
+}
+
+.bar-fill.failed {
+  background: var(--rg-failed);
+}
+
+.linkish {
+  align-self: flex-start;
+  padding: 0;
+  min-height: 32px;
+  background: none;
+  border: 0;
+  color: var(--sj-ink);
+  text-decoration: underline;
+  font: inherit;
+  font-size: 0.85rem;
+  cursor: pointer;
+}
+
+.matrix-wrap {
+  overflow-x: auto;
+}
+
+.matrix td.cell {
+  background: color-mix(in srgb, var(--sj-focus) var(--shade, 10%), transparent);
+  color: var(--sj-ink);
+}
+
+.matrix td.cell.strong {
+  font-weight: 700;
+}
+
+.matrix td.cell.empty {
+  background: none;
+  color: var(--sj-muted);
+}
+
+.matrix .cell-calls {
+  font-size: 0.75rem;
+  opacity: 0.85;
+}
+
+.matrix .step-cell,
+.matrix tr.whole td:nth-child(2) {
+  font-weight: 700;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.matrix .run-head .run-name {
+  max-width: 9rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  margin-left: auto;
+}
+
+.matrix th .hint {
+  margin: 0;
+  font-size: 0.72rem;
+  font-weight: 400;
+}
+
+.matrix tr.whole td {
+  border-top: 2px solid var(--sj-border);
+  font-weight: 700;
+}
+
+.runs .headline {
+  margin: 4px 0 8px;
+}
+
 /* Medium screens: the details go under the graph. */
 @media (max-width: 1180px) {
   .layout {
@@ -767,5 +1260,26 @@ button.small {
   }
   .legend {
     font-size: 0.72rem;
+  }
+  /* Steps: the columns stack, each arrow points down. */
+  .steps-board {
+    flex-direction: column;
+  }
+  .step-arrow {
+    width: auto;
+    height: 20px;
+    transform: rotate(90deg);
+  }
+  .graph.flow {
+    padding: 8px;
+  }
+  .instance-row,
+  button.instance-row,
+  body.simple button.instance-row {
+    grid-template-columns: minmax(0, 1fr) 5rem 4rem;
+  }
+  .instance-row .bar-track,
+  .instance-row .wait {
+    display: none;
   }
 }

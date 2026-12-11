@@ -11,20 +11,35 @@
     <header class="top">
       <div class="brand">
         <h1>Resource Graph</h1>
-        <p class="tagline">Resources discovered by many async calls, as a graph that builds up live.</p>
+        <p class="tagline">Which steps of creating resources cost the most, and did a change help?</p>
       </div>
       <div class="top-actions">
-        <a class="link" href="/console-examples.html" target="_blank" rel="noopener">Console API</a>
+        <a class="link dev-only" href="/console-examples.html" target="_blank" rel="noopener">Console API</a>
+        <sj-switch id="simple-mode">Simple</sj-switch>
         <sj-switch id="dark-mode" checked>Dark</sj-switch>
       </div>
     </header>
+
+    <section id="run-bar" class="run-bar" aria-label="The run you are looking at">
+      <div class="run-pickers">
+        <label class="field inline"><span>Run</span><select id="run-pick"></select></label>
+        <label class="field inline dev-only"><span>Compare with</span><select id="compare-pick"></select></label>
+      </div>
+      <div class="run-summary">
+        <span id="run-line" class="hint"></span>
+        <span class="run-makespan"><span id="run-makespan-label">Whole run</span> <strong id="run-makespan">–</strong></span>
+        <span id="run-delta" class="delta dev-only"></span>
+        <span id="run-model" class="hint run-model"></span>
+      </div>
+      <p id="headline" class="headline" role="status"></p>
+    </section>
 
     <sj-stats id="counters" label="Live counters">
       <sj-stat id="stat-resources" label="Resources" value="0" note="discovered"></sj-stat>
       <sj-stat id="stat-inflight" label="In flight" value="0" tone="info" note="calls running"></sj-stat>
       <sj-stat id="stat-done" label="Done" value="0" tone="good" note="calls succeeded"></sj-stat>
       <sj-stat id="stat-failed" label="Failed" value="0" tone="bad" note="0 retries"></sj-stat>
-      <sj-stat id="stat-throughput" label="Throughput" value="0" note="calls/s, last 5 s"></sj-stat>
+      <sj-stat id="stat-throughput" class="dev-only" label="Throughput" value="0" note="calls/s, last 5 s"></sj-stat>
       <sj-stat id="stat-chain" label="Critical path" value="–" href="#critical" note="nothing finished yet"></sj-stat>
     </sj-stats>
 
@@ -97,8 +112,16 @@
           <sj-toggle-group id="state-filter" shape="pill"></sj-toggle-group>
           <sj-toggle-group id="type-filter" shape="pill"></sj-toggle-group>
         </div>
+        <div id="steps-tools" class="view-tools steps-tools" hidden>
+          <div class="chip-row dev-only"><span class="hint">Group by</span><sj-toggle-group id="steps-group" shape="pill"></sj-toggle-group></div>
+          <div class="chip-row dev-only"><span class="hint">Show</span><sj-toggle-group id="steps-metric" shape="pill"></sj-toggle-group></div>
+        </div>
+        <div id="instances-tools" class="view-tools steps-tools" hidden>
+          <label class="field inline"><span>Step</span><select id="instances-step"></select></label>
+          <div class="chip-row"><span class="hint">Group by</span><sj-toggle-group id="instances-group" shape="pill"></sj-toggle-group></div>
+        </div>
         <div id="hierarchy-tools" class="hierarchy-tools" hidden>
-          <span class="hint">Collapse a kind into one node with a count:</span>
+          <span class="hint">Kinds shown as one node with a count (deselect a kind to see its resources):</span>
           <sj-toggle-group id="collapse-kinds" shape="pill"></sj-toggle-group>
         </div>
         <div id="waterfall-tools" class="view-tools" hidden>
@@ -111,6 +134,18 @@
           </ul>
         </div>
         <div class="graph-wrap">
+          <section id="steps" class="graph flow steps-view" aria-label="Steps" hidden>
+            <div class="steps-layout">
+              <div class="steps-board-wrap">
+                <div id="steps-board" class="steps-board"></div>
+                <p class="hint steps-legend"><span class="dev-only">Bar: done / failed. Thick outline: on the critical path. </span><span class="simple-only">Bar: done / failed. The number is how long the step was busy. Thick outline: the longest chain of steps, which sets how long the run takes. </span>Choose a step for its details; the steps it waits for and the steps waiting on it light up.</p>
+              </div>
+              <aside id="step-details" class="step-details" aria-label="Step details" aria-live="polite"></aside>
+            </div>
+          </section>
+          <section id="instances" class="graph flow instances-view" aria-label="Instances of a step" hidden>
+            <div id="instances-list"></div>
+          </section>
           <div id="graph" class="graph" role="img" aria-label="Graph of resources; choose a node for its details"></div>
           <div id="hierarchy" class="graph" role="img" aria-label="Resources in layers by kind; choose a node or a link for its details" hidden></div>
           <div id="waterfall" class="graph waterfall" role="img" aria-label="Every call on a time axis, grouped by kind; choose a row for its details" hidden></div>
@@ -132,13 +167,15 @@
             <table id="kind-table" class="table"></table>
             <div class="buttons"><button id="show-path" type="button">Show the critical path on the graphs</button></div>
           </section>
-          <section id="runs" class="graph timing runs" aria-label="Saved runs" hidden>
+          <section id="runs" class="graph flow timing runs" aria-label="Saved runs" hidden>
             <p class="hint">Every run you simulate, replay, stream or import is saved here automatically, in this browser only (IndexedDB). Export a run to keep or share it as a file.</p>
             <div class="buttons">
               <button id="run-save" type="button">Save the current graph as a run</button>
               <label class="button file-button">Import a run or a recording<input id="run-import" type="file" accept=".json,.ndjson,.jsonl,.log,.txt,application/json,application/x-ndjson,text/plain" /></label>
             </div>
             <p id="runs-status" class="status" role="status"></p>
+            <div id="matrix" class="compare"></div>
+            <h3>Saved runs</h3>
             <table id="runs-table" class="table runs-table"></table>
             <div id="compare" class="compare"></div>
           </section>

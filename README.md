@@ -47,21 +47,44 @@ concurrent calls. The prototype repository is unchanged; no code was copied over
   `simulate`, `stats`, `log`, `clear`; `resourceGraph.help()` lists them). Examples at
   [/console-examples.html](public/console-examples.html).
 
+## The run bar
+
+At the top: the run you are looking at (any saved run, or the current one before it is saved), the run to **compare
+with** (by default the newest other run of the same scenario, or None), how long the whole run took and the change
+against the compare run, a one-line model (collections in order, with their kinds), and one sentence naming the step
+most worth speeding up. On opening the page the newest saved run is shown.
+
 ## Views
 
+- **Steps** (the default): one card per step, that is a collection and an operation such as "Cases" / "createCase",
+  summed over all its calls. Steps sit in their collection's column, columns in dependency order. A card shows a
+  done/failed bar, one main number (total call time, p95 or the number of calls), the calls, failures and retries, and
+  the change against the compare run; a thick outline means the step is on the critical path. Choose a step: the steps
+  it needs first and the steps that wait for it light up with a tag, and the details show its calls, total and mean,
+  p95, waiting time, how much shorter the whole run gets if this step is twice as fast (rescheduled as below), the step
+  in every saved run, and its slowest calls. Group by collection, by wave (how many steps deep it waits), or by any
+  attribute the calls carry (`caseType`, `role`, …), which splits a step per value.
+- **Instances**: the calls of one step (or of every step), slowest first, grouped by status, by step or by an
+  attribute. Choose one for its details.
+- **Hierarchy**: the same resources in layers from left to right, one layer per kind in order of creation: users →
+  groups and teams → case types → cases. Kinds that only join two others (memberships, permissions, actors) are drawn
+  as edges coloured by their state; click one for its details. Every kind starts collapsed into one node with a count;
+  deselect a kind to see its resources. A tall layer wraps into columns, labels show once the rows are far enough
+  apart (zoom in for them on big runs). The layout is recomputed a few times a second while a run builds up.
 - **Large graph**: every resource placed once near its parent (WebGL, smooth up to 20,000 nodes), for the shape of a
   big run.
-- **Hierarchy**: the same resources in layers from left to right, one layer per kind in order of creation: users →
-  groups and teams → case types → cases. Kinds that only join two others (memberships, permissions) are drawn as
-  edges coloured by their state; click one for its details. Cases connect back to their reporter and handler. A tall
-  layer wraps into columns, labels show once the rows are far enough apart (zoom in for them on big runs), and any kind
-  can be collapsed into one node with a count. The layout is recomputed a few times a second while a run builds up.
 - **Waterfall**: every call on one time axis, grouped by kind: a thin line while it waits for its dependencies, a light
   bar while it waits for a free slot, a solid bar while it runs (a red tick per retry). Calls on the critical path are
   outlined; "Critical path only" hides the rest. Hover for the times, click for the details.
 - **Timing**: the makespan, the concurrency, and per kind the number of calls, total, mean and p95 duration, the mean
   wait for dependencies and for a slot, and the time on the critical path. Above it, **where speeding up helps most**
   (below).
+
+**Simple mode** (the switch at the top, remembered in this browser) is for people who are not developers: the same
+data with less of it. Plain words instead of p95, makespan and critical path; one number per step (how long it was
+busy: the wall-clock time while any of its calls ran, so it fits within the whole run) plus the done/failed bar; no
+compare run, deltas, history table, retries, waiting times or throughput; steps grouped by collection only; no Timing
+tab; and in the Runs matrix only the time per step.
 
 The **critical path** (the counter at the top; click it to highlight it in both graphs) starts at the call that
 finished last and walks back through whatever held each call up: the dependency that finished last, or, when the call
@@ -91,10 +114,13 @@ What it can and cannot tell:
 
 Every run is kept in this browser (IndexedDB): a simulation when it finishes (or "(stopped)" when another starts), a
 loaded log, a live stream when it closes, an imported file. The **Runs** tab lists them with their source, date, size
-and makespan. Open one (it loads at its end, ready to replay, and shows its timing), rename it, export it as a
-`.run.json` file, delete it, or import a run file or a recorder's NDJSON. Pick a run as A and another as B to
-compare: makespan and counts, per kind the mean, p95 and time on the critical path, and how the critical path changed
-(its kinds in order, and the resources on only one of the two paths). The run file is
+and makespan. Above the list, **Compare runs** is a matrix of steps × the newest eight runs that share most of their
+steps with B: each cell the total call time with the calls under it, shaded by time, a column with the change from A
+to B, and a sentence on what changed most and which step of B to speed up next. Open a run (it loads at its end, ready
+to replay, in the steps view), rename it, export it as a `.run.json` file, delete it, or import a run file or a
+recorder's NDJSON. Pick a run as A and another as B; below the list, A and B in detail: makespan and counts, per kind
+the mean, p95 and time on the critical path, and how the critical path changed (its kinds in order, and the resources
+on only one of the two paths). The run file is
 `{ "format": "resourcegraph.run", "version": 1, "run": { id, name, createdAt, source, summary, events, ... } }`.
 Storage sits behind a small `RunStore` interface; AGENTS.md describes how a PostgreSQL-backed store would plug in.
 

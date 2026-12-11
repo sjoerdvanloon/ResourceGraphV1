@@ -59,6 +59,12 @@ Shared modules and practices: see [ArchitectureV1](https://github.com/sjoerdvanl
   apart; link edges are clickable.
 - `src/ui/waterfall.ts` (a canvas that paints only the rows in view) and `src/ui/timing-panel.ts` (the timing tab's
   tables); `main.ts` recomputes the timeline at most once a second and the impact only while the timing tab is open.
+- `src/ui/steps-view.ts` — the steps view (columns of step cards, tags for what a step needs and what waits on it), the
+  step details (tiles, impact, the step in every run, slowest calls) and the instances list. `main.ts` keeps the step
+  model per timeline version and grouping, works out the impacts at most every 2.5 s, loads other runs' `stepTotals`
+  in the background (cached per run and grouping), and draws the run bar and its sentence. Simple mode is a body class
+  (`simple`): `.dev-only` hides, `.simple-only` shows; JavaScript only changes words and forces the collection
+  grouping. Keep both modes in step when adding a number.
 - `src/ui/details.ts` (node details, calls and attempts on a timeline), `src/ui/live.ts` (WebSocket / SSE),
   `src/main.ts` (wiring, frame loop, panels), `src/style.css`.
 - `recorder/recorder.ts` — the recorder for real scripts (no dependencies, no imports from `src/`): `create`, `batch`,
@@ -66,7 +72,8 @@ Shared modules and practices: see [ArchitectureV1](https://github.com/sjoerdvanl
   into `public/recorder.mjs` by `scripts/build-recorder.mjs` (Node strips the types). `GraphStore.steps` holds the
   steps (`step.started` / `step.ended`); calls carry `operation`, `collection` and `step`.
 - `src/core/runs.ts` (run format, `RunStore`, `MemoryRunStore`, import/export, `compareRuns`),
-  `src/ui/run-store-idb.ts` (`IndexedDbRunStore`) and `src/ui/runs-panel.ts` (the Runs tab).
+  `src/ui/run-store-idb.ts` (`IndexedDbRunStore`) and `src/ui/runs-panel.ts` (the Runs tab: the steps × runs matrix
+  from `stepTotals(events, "collection", true)`, the list, and A and B in detail).
 
 ## Runs and storage
 

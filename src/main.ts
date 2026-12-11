@@ -17,7 +17,9 @@ import { HierarchyView } from "./ui/hierarchy-view.ts";
 import { renderTiming } from "./ui/timing-panel.ts";
 import { IndexedDbRunStore } from "./ui/run-store-idb.ts";
 import { RunsPanel } from "./ui/runs-panel.ts";
-import { makeRun, MemoryRunStore, parseRunFile, type RunStore, type StoredRun } from "./core/runs.ts";
+import { makeRun, MemoryRunStore, parseRunFile, type RunMeta, type RunStore, type StoredRun } from "./core/runs.ts";
+import { buildStepModel, stepImpacts, stepName, stepTotals, worthiest, type GroupBy, type StepImpact, type StepModel, type StepTotals } from "./core/steps.ts";
+import { renderBoard, renderDetails as renderStepDetails, renderInstances, resolveSelected, signed, type HistoryRow, type Metric } from "./ui/steps-view.ts";
 import { Waterfall } from "./ui/waterfall.ts";
 import { buildTimeline, criticalPath, impact, kindStats, type PathStep, type Timeline } from "./core/timing.ts";
 import { LiveConnection } from "./ui/live.ts";
@@ -66,31 +68,42 @@ const hierarchy = new HierarchyView(hierarchyBox, store, readPalette(), { onSele
 
 // ---------------------------------------------------------------- views
 
-type ViewName = "large" | "hierarchy" | "waterfall" | "timing" | "runs";
-let activeView: ViewName = "large";
+type ViewName = "steps" | "instances" | "hierarchy" | "large" | "waterfall" | "timing" | "runs";
+let activeView: ViewName = "steps";
 const viewTabs = byId<SjTabs>("view-tabs");
 viewTabs.label = "View";
 viewTabs.idPrefix = "view";
-viewTabs.items = [
-  { value: "large", label: "Large graph" },
+const VIEW_ITEMS: { value: ViewName; label: string; dev?: boolean }[] = [
+  { value: "steps", label: "Steps" },
+  { value: "instances", label: "Instances" },
   { value: "hierarchy", label: "Hierarchy" },
+  { value: "large", label: "Large graph" },
   { value: "waterfall", label: "Waterfall" },
-  { value: "timing", label: "Timing" },
+  { value: "timing", label: "Timing", dev: true },
   { value: "runs", label: "Runs" },
 ];
+viewTabs.items = VIEW_ITEMS.map(({ value, label }) => ({ value, label }));
 viewTabs.value = activeView;
 viewTabs.addEventListener("tab-change", (event) => showView(event.detail.value as ViewName));
+
+/** Views that are a page of their own: the step details (or the runs) take the place of the node details. */
+const WIDE_VIEWS: readonly ViewName[] = ["steps", "runs"];
 
 function showView(name: ViewName): void {
   activeView = name;
   viewTabs.value = name;
   const graphs = name === "large" || name === "hierarchy";
+  document.body.classList.toggle("wide-view", WIDE_VIEWS.includes(name));
   graphBox.hidden = name !== "large";
   hierarchyBox.hidden = name !== "hierarchy";
   waterfallBox.hidden = name !== "waterfall";
+  byId("steps").hidden = name !== "steps";
+  byId("instances").hidden = name !== "instances";
   byId("timing").hidden = name !== "timing";
   byId("runs").hidden = name !== "runs";
-  byId("graph-empty").hidden = name === "runs" || store.stats.resources > 0;
+  byId("graph-empty").hidden = name === "runs" || name === "steps" || name === "instances" || store.stats.resources > 0;
+  byId("steps-tools").hidden = name !== "steps";
+  byId("instances-tools").hidden = name !== "instances";
   byId("hierarchy-tools").hidden = name !== "hierarchy";
   byId("waterfall-tools").hidden = name !== "waterfall";
   for (const node of document.querySelectorAll<HTMLElement>(".graph-only")) node.hidden = !graphs;
@@ -99,10 +112,15 @@ function showView(name: ViewName): void {
   if (name === "hierarchy") {
     hierarchy.resize();
     hierarchy.update(true);
+    lastCollapseOptions = "";
     updateCollapse();
   } else if (name === "large") view.refresh();
   else if (name === "runs") void runsPanel.refresh();
   else updateTiming(true);
+  if (name === "steps" || name === "instances") {
+    stepsRenderKey = "";
+    updateSteps(true);
+  }
 }
 
 // ---------------------------------------------------------------- timing
@@ -209,6 +227,374 @@ function updateCollapse(): void {
   collapseToggle.hidden = options.length === 0;
 }
 
+// ---------------------------------------------------------------- steps, run bar and simple mode
+
+const SIMPLE_KEY = "resourcegraph.simple";
+let simple = readSimple();
+let groupBy: GroupBy = "collection";
+let metric: Metric = "total";
+let selectedStep: string | null = null;
+let instancesStep: string | "all" = "selected";
+let instancesGroup = "status";
+let steps: { version: number; groupBy: GroupBy; model: StepModel; impacts: StepImpact | null; impactsFor: number } | null = null;
+let lastImpactAt = 0;
+let stepsRenderKey = "";
+let savedRuns: RunMeta[] = [];
+/** "auto": the newest saved run other than this one. */
+let compareChoice = "auto";
+const totalsCache = new Map<string, StepTotals>();
+const totalsLoading = new Set<string>();
+let totalsVersion = 0;
+
+function readSimple(): boolean {
+  try {
+    return localStorage.getItem(SIMPLE_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+const effectiveGroup = (): GroupBy => (simple ? "collection" : groupBy);
+
+/** A saved run's step totals; loads it in the background the first time (and redraws when it is there). */
+function totalsFor(id: string, g: GroupBy): StepTotals | undefined {
+  const key = `${id}|${g}`;
+  const hit = totalsCache.get(key);
+  if (hit || totalsLoading.has(key)) return hit;
+  totalsLoading.add(key);
+  runStore
+    .get(id)
+    .then((run) => {
+      if (run) totalsCache.set(key, stepTotals(run.events, g));
+    })
+    .catch(() => undefined)
+    .finally(() => {
+      totalsLoading.delete(key);
+      totalsVersion++;
+    });
+  return undefined;
+}
+
+function compareId(): string | null {
+  if (compareChoice === "none") return null;
+  const current = session?.id;
+  if (compareChoice !== "auto") return compareChoice !== current && savedRuns.some((r) => r.id === compareChoice) ? compareChoice : null;
+  // Automatically: the newest other run of the same scenario (or with the same name), so the deltas mean something.
+  const meta = savedRuns.find((r) => r.id === current);
+  const scenario = session?.scenario ?? meta?.scenario;
+  const name = (meta?.name ?? session?.name ?? "").replace(/ \(stopped\)$/, "");
+  const others = savedRuns.filter((r) => r.id !== current);
+  const match = scenario ? others.find((r) => r.scenario === scenario) : others.find((r) => r.name.replace(/ \(stopped\)$/, "") === name);
+  return match?.id ?? null;
+}
+
+async function refreshSavedRuns(): Promise<void> {
+  try {
+    savedRuns = await runStore.list();
+  } catch {
+    savedRuns = [];
+  }
+  stepsRenderKey = "";
+  renderSteps();
+}
+
+function shortDate(iso: string): string {
+  const d = new Date(iso);
+  return `${d.toLocaleDateString("en-GB", { day: "numeric", month: "short" })} ${d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}`;
+}
+
+const SOURCE_WORDS: Record<string, string> = { simulated: "simulated", replayed: "replayed log", live: "live stream", recorded: "recorded script" };
+
+/** Builds the step model from the timeline (when it changed) and works out the impacts at most every 2.5 s. */
+function updateSteps(force = false): void {
+  if (!timing) return;
+  const g = effectiveGroup();
+  if (!steps || steps.version !== timing.version || steps.groupBy !== g) {
+    const keep = steps && steps.groupBy === g ? steps.impacts : null;
+    steps = { version: timing.version, groupBy: g, model: buildStepModel(store, timing.timeline, g, timing.path), impacts: keep, impactsFor: -1 };
+  }
+  const now = performance.now();
+  if (steps.impactsFor !== steps.version && steps.model.nodes.length && (force || now - lastImpactAt > 2500)) {
+    lastImpactAt = now;
+    steps.impacts = stepImpacts(timing.timeline, steps.model);
+    steps.impactsFor = steps.version;
+  }
+  renderSteps();
+}
+
+function renderSteps(): void {
+  if (!steps || !timing) return;
+  const cmpId = compareId();
+  const cmpTotals = cmpId ? totalsFor(cmpId, steps.groupBy) : undefined;
+  const key = [steps.version, steps.groupBy, steps.impactsFor, metric, simple, selectedStep, cmpId, totalsVersion, activeView, instancesStep, instancesGroup, savedRuns.length, session?.id].join("|");
+  if (key === stepsRenderKey) return;
+  stepsRenderKey = key;
+  const { model, impacts } = steps;
+  const best = impacts ? worthiest(model, impacts) : undefined;
+  if (!selectedStep && best) selectedStep = best.node.key;
+  const cmpMeta = cmpId ? savedRuns.find((r) => r.id === cmpId) : undefined;
+  renderRunBar(model, impacts, best, cmpMeta, cmpTotals);
+  updateStepControls(model);
+  const data = {
+    model,
+    impacts,
+    compare: cmpMeta && cmpTotals ? { id: cmpMeta.id, name: cmpMeta.name, totals: cmpTotals } : null,
+    metric: simple ? ("total" as Metric) : metric,
+    simple,
+    selected: selectedStep,
+  };
+  const handlers = {
+    select: (k: string) => {
+      selectedStep = k;
+      renderSteps();
+    },
+    openInstances: () => {
+      instancesStep = "selected";
+      showView("instances");
+      byId("view-tabs").scrollIntoView({ block: "nearest" });
+    },
+  };
+  if (activeView === "steps") {
+    renderBoard(byId("steps-board"), data, handlers);
+    renderStepDetails(byId("step-details"), { ...data, history: historyRows(model, cmpId), store, timeline: timing.timeline }, handlers);
+  }
+  if (activeView === "instances") {
+    const node = instancesStep === "all" ? undefined : resolveSelected(model, selectedStep) ?? model.nodes[0];
+    renderInstances(byId("instances-list"), { model, node, store, timeline: timing.timeline, group: instancesGroup, simple }, (id) => select(id));
+  }
+}
+
+/** "This step in every run": the last ten saved runs that have this step (oldest first), and this run if it is not saved yet. */
+function historyRows(model: StepModel, cmpId: string | null): HistoryRow[] {
+  const node = resolveSelected(model, selectedStep);
+  if (!node) return [];
+  const current = session?.id;
+  const rows: HistoryRow[] = [];
+  // Looks through the newest 30 saved runs; a run without this step (another scenario) is left out once its totals are in.
+  for (const r of savedRuns.slice(0, 30)) {
+    if (rows.length >= 10) break;
+    const isCurrent = r.id === current;
+    const totals = isCurrent ? undefined : totalsFor(r.id, model.groupBy);
+    const t = isCurrent ? node : totals?.steps.get(node.key);
+    if (!t && totals) continue;
+    rows.push({ id: r.id, name: r.name, date: shortDate(r.createdAt), current: isCurrent, compare: r.id === cmpId, calls: t?.calls, p95Ms: t?.p95Ms, totalMs: t?.totalMs });
+  }
+  rows.reverse();
+  if (!savedRuns.some((r) => r.id === current))
+    rows.push({ id: "current", name: session?.name ?? "This run", date: "not saved yet", current: true, compare: false, calls: node.calls, p95Ms: node.p95Ms, totalMs: node.totalMs });
+  return rows;
+}
+
+function modelLine(model: StepModel): string {
+  const order = new Map<string, { wave: number; start: number; kinds: Set<string> }>();
+  for (const n of model.nodes) {
+    const c = order.get(n.collection) ?? { wave: n.wave, start: n.firstStart, kinds: new Set<string>() };
+    c.wave = Math.min(c.wave, n.wave);
+    c.start = Math.min(c.start, n.firstStart);
+    for (const k of n.kinds) c.kinds.add(k);
+    order.set(n.collection, c);
+  }
+  const parts = [...order.entries()]
+    .sort((a, b) => a[1].wave - b[1].wave || a[1].start - b[1].start)
+    .map(([name, c]) => {
+      const kinds = [...c.kinds].filter((k) => k !== name);
+      return kinds.length ? `${name} (${kinds.join(", ")})` : name;
+    });
+  return parts.length ? `Model: ${parts.join(" → ")}` : "";
+}
+
+let lastRunOptions = "";
+let lastCompareOptions = "";
+
+function renderRunBar(
+  model: StepModel,
+  impacts: StepImpact | null,
+  best: ReturnType<typeof worthiest>,
+  cmpMeta: RunMeta | undefined,
+  cmpTotals: StepTotals | undefined,
+): void {
+  const current = session?.id;
+  const inList = savedRuns.some((r) => r.id === current);
+  // The run picker: this run if it is not saved yet, then every saved run.
+  const runOptions: [string, string][] = [];
+  if (store.stats.events && !inList) runOptions.push(["__current", `${session?.name ?? store.info.name ?? "This run"} (not saved yet)`]);
+  for (const r of savedRuns) runOptions.push([r.id, `${r.name} · ${shortDate(r.createdAt)}`]);
+  if (!store.stats.events) runOptions.unshift(["__none", savedRuns.length ? "Choose a run" : "No runs yet"]);
+  const runPick = byId<HTMLSelectElement>("run-pick");
+  const runJson = JSON.stringify(runOptions);
+  if (runJson !== lastRunOptions) {
+    lastRunOptions = runJson;
+    runPick.replaceChildren(...runOptions.map(([value, label]) => el("option", { text: label, attrs: { value } })));
+  }
+  runPick.value = inList && current ? current : runOptions[0][0];
+  const comparePick = byId<HTMLSelectElement>("compare-pick");
+  const cmpOptions: [string, string][] = [["none", "None"], ...savedRuns.filter((r) => r.id !== current).map((r): [string, string] => [r.id, `${r.name} · ${shortDate(r.createdAt)}`])];
+  const cmpJson = JSON.stringify(cmpOptions);
+  if (cmpJson !== lastCompareOptions) {
+    lastCompareOptions = cmpJson;
+    comparePick.replaceChildren(...cmpOptions.map(([value, label]) => el("option", { text: label, attrs: { value } })));
+  }
+  comparePick.value = cmpMeta?.id ?? "none";
+
+  const meta = savedRuns.find((r) => r.id === current);
+  const source = session?.source ?? store.info.source;
+  const bits = [meta ? shortDate(meta.createdAt) : store.stats.events ? "now" : "", source ? SOURCE_WORDS[source] : "", store.info.concurrency && !simple ? `${store.info.concurrency} at once` : ""];
+  byId("run-line").textContent = bits.filter(Boolean).join(" · ");
+  const makespan = timing?.timeline.makespan ?? 0;
+  byId("run-makespan").textContent = store.stats.events ? duration(makespan) : "–";
+  const delta = byId("run-delta");
+  if (cmpTotals && cmpMeta && store.stats.events) {
+    const d = makespan - cmpTotals.makespan;
+    delta.textContent = `${signed(d, true)} vs ${cmpMeta.name}`;
+    delta.className = `delta dev-only ${Math.abs(d) < 50 ? "same" : d < 0 ? "better" : "worse"}`;
+  } else delta.textContent = "";
+  byId("run-model").textContent = modelLine(model);
+
+  const headline = byId("headline");
+  if (!model.nodes.length) {
+    headline.replaceChildren();
+    return;
+  }
+  if (!impacts || !best) {
+    headline.textContent = "Working out which step is worth speeding up…";
+    return;
+  }
+  const busiest = [...model.nodes].sort((a, b) => b.busyMs - a.busyMs)[0];
+  const n = best.savedMs >= 1 ? best.node : busiest;
+  const share = impacts.baselineMs > 0 ? Math.round((best.savedMs / impacts.baselineMs) * 100) : 0;
+  let text: string;
+  if (best.savedMs < 1)
+    text = simple
+      ? `${n.name} takes the most time: busy ${duration(n.busyMs)} of the ${duration(makespan)} run. Speeding up one step alone would not finish the run sooner.`
+      : `No single step stands out: making any one step twice as fast would not shorten the run. ${n.name} is the busiest (${duration(n.busyMs)}).`;
+  else
+    text = simple
+      ? `Worth improving first: ${n.name}. It was busy ${duration(n.busyMs)} of the ${duration(makespan)} run; twice as fast would finish the run ${duration(best.savedMs)} sooner.`
+      : `${n.name} is the step most worth speeding up: twice as fast would make the whole run ${duration(best.savedMs)} shorter (${share}%).${n.critical ? " It is on the critical path." : ""}`;
+  const show = el("button", { class: "linkish", text: "Show this step", attrs: { type: "button" } });
+  show.addEventListener("click", () => {
+    selectedStep = n.key;
+    showView("steps");
+  });
+  headline.replaceChildren(text, " ", show);
+}
+
+// Group by and metric controls.
+const stepsGroup = byId<SjToggleGroup>("steps-group");
+stepsGroup.label = "Group steps by";
+const stepsMetric = byId<SjToggleGroup>("steps-metric");
+stepsMetric.label = "Main number";
+stepsMetric.options = [
+  { value: "total", label: "Total time" },
+  { value: "p95", label: "p95" },
+  { value: "calls", label: "Calls" },
+];
+stepsMetric.value = [metric];
+stepsMetric.addEventListener("selection-change", (event) => {
+  const v = event.detail.value[0] as Metric | undefined;
+  if (v) metric = v;
+  renderSteps();
+});
+const groupKeys = new Map<string, GroupBy>();
+let lastGroupOptions = "";
+stepsGroup.addEventListener("selection-change", (event) => {
+  const g = groupKeys.get(event.detail.value[0] ?? "");
+  if (g) groupBy = g;
+  updateSteps(true);
+});
+const instancesGroupToggle = byId<SjToggleGroup>("instances-group");
+instancesGroupToggle.label = "Group instances by";
+const instancesKeys = new Map<string, string>();
+let lastInstanceOptions = "";
+instancesGroupToggle.addEventListener("selection-change", (event) => {
+  instancesGroup = instancesKeys.get(event.detail.value[0] ?? "") ?? "status";
+  renderSteps();
+});
+const instancesSelect = byId<HTMLSelectElement>("instances-step");
+let lastInstanceSteps = "";
+instancesSelect.addEventListener("change", () => {
+  if (instancesSelect.value === "all") instancesStep = "all";
+  else {
+    instancesStep = "selected";
+    selectedStep = instancesSelect.value;
+  }
+  renderSteps();
+});
+
+function updateStepControls(model: StepModel): void {
+  const groups: [string, GroupBy][] = [
+    ["Collection", "collection"],
+    ...(simple ? [] : ([["Wave", "wave"], ...model.attributes.slice(0, 20).map((a): [string, GroupBy] => [stepName(a), `attr:${a}`])] as [string, GroupBy][])),
+  ];
+  const json = JSON.stringify(groups);
+  if (json !== lastGroupOptions) {
+    lastGroupOptions = json;
+    groupKeys.clear();
+    stepsGroup.options = groups.map(([label, g], i) => {
+      groupKeys.set(`g${i}`, g);
+      return { value: `g${i}`, label };
+    });
+  }
+  const current = [...groupKeys].find(([, g]) => g === effectiveGroup())?.[0];
+  stepsGroup.value = current ? [current] : ["g0"];
+
+  const node = instancesStep === "all" ? undefined : resolveSelected(model, selectedStep) ?? model.nodes[0];
+  const attrs = new Set<string>();
+  for (const id of node ? node.tasks : []) for (const a of Object.keys(store.calls.get(id)?.attrs ?? {})) attrs.add(a);
+  if (!node) for (const a of model.attributes) attrs.add(a);
+  const inst: [string, string][] = [["Status", "status"], ...(node ? [] : ([["Step", "step"]] as [string, string][])), ...[...attrs].slice(0, 20).map((a): [string, string] => [stepName(a), `attr:${a}`])];
+  const instJson = JSON.stringify(inst);
+  if (instJson !== lastInstanceOptions) {
+    lastInstanceOptions = instJson;
+    instancesKeys.clear();
+    instancesGroupToggle.options = inst.map(([label, g], i) => {
+      instancesKeys.set(`i${i}`, g);
+      return { value: `i${i}`, label };
+    });
+    if (!inst.some(([, g]) => g === instancesGroup)) instancesGroup = "status";
+  }
+  instancesGroupToggle.value = [[...instancesKeys].find(([, g]) => g === instancesGroup)?.[0] ?? "i0"];
+  const stepOptions: [string, string][] = [["all", "Every step"], ...model.nodes.map((n): [string, string] => [n.key, `${n.collection} · ${n.name}`])];
+  const stepJson = JSON.stringify(stepOptions);
+  if (stepJson !== lastInstanceSteps) {
+    lastInstanceSteps = stepJson;
+    instancesSelect.replaceChildren(...stepOptions.map(([value, label]) => el("option", { text: label, attrs: { value } })));
+  }
+  instancesSelect.value = node ? node.key : "all";
+}
+
+byId<HTMLSelectElement>("run-pick").addEventListener("change", async (event) => {
+  const id = (event.target as HTMLSelectElement).value;
+  if (id.startsWith("__") || id === session?.id) return;
+  const run = await runStore.get(id);
+  if (run) openRun(run, activeView === "runs" ? "steps" : activeView);
+});
+byId<HTMLSelectElement>("compare-pick").addEventListener("change", (event) => {
+  compareChoice = (event.target as HTMLSelectElement).value;
+  renderSteps();
+});
+
+const simpleSwitch = byId<SjSwitch>("simple-mode");
+function applySimple(on: boolean): void {
+  simple = on;
+  simpleSwitch.checked = on;
+  document.body.classList.toggle("simple", on);
+  try {
+    localStorage.setItem(SIMPLE_KEY, on ? "1" : "0");
+  } catch {
+    // Private mode: the choice lasts until the page closes.
+  }
+  viewTabs.items = VIEW_ITEMS.filter((v) => !(on && v.dev)).map(({ value, label }) => ({ value, label }));
+  viewTabs.value = activeView;
+  byId<SjStat>("stat-chain").setAttribute("label", on ? "Whole run" : "Critical path");
+  byId<SjSwitch>("critical-only").textContent = on ? "Longest chain only" : "Critical path only";
+  runsPanel.setSimple(on);
+  stepsRenderKey = "";
+  if (on && activeView === "timing") showView("steps");
+  else updateSteps(true);
+}
+simpleSwitch.addEventListener("switch-change", (event) => applySimple(event.detail.checked));
+
 // ---------------------------------------------------------------- sources
 
 let sim: Simulation | null = null;
@@ -237,7 +623,15 @@ const live = new LiveConnection({
 // ---------------------------------------------------------------- runs
 
 const runStore: RunStore = IndexedDbRunStore.available() ? new IndexedDbRunStore() : new MemoryRunStore();
-const runsPanel = new RunsPanel(runStore, { open: (run) => openRun(run), status: (text) => runsStatus(text) });
+const runsPanel = new RunsPanel(runStore, {
+  open: (run) => openRun(run),
+  status: (text) => runsStatus(text),
+  changed: (runs) => {
+    savedRuns = runs;
+    stepsRenderKey = "";
+    renderSteps();
+  },
+});
 
 /** The run being built now; it is saved when it ends (a simulation finishes, a stream closes, a log is loaded). */
 interface Session {
@@ -275,7 +669,9 @@ async function saveSession(): Promise<void> {
     const run = makeRun({ id: s.id, name: s.name, source: s.source, events: [...events], scenario: s.scenario, settings: s.settings });
     await runStore.put(run);
     runsStatus(`Saved "${run.name}".`);
+    for (const key of [...totalsCache.keys()]) if (key.startsWith(`${run.id}|`)) totalsCache.delete(key);
     if (activeView === "runs") await runsPanel.refresh();
+    else await refreshSavedRuns();
   } catch (error) {
     s.saved = false;
     runsStatus(`The run could not be saved: ${(error as Error).message}`);
@@ -300,14 +696,15 @@ function simulationName(scenario: Scenario, settings: SimSettings, params: Recor
   return `${scenario.name}: ${parts.join(", ")}`;
 }
 
-/** Shows a saved run: loads it into the player at its end, ready to replay, and opens the timing tab. */
-function openRun(run: StoredRun): void {
+/** Shows a saved run: loads it into the player at its end, ready to replay, and opens a view (the steps by default). */
+function openRun(run: StoredRun, viewName: ViewName = "steps"): void {
   loadLog(sortByTime([...run.events]), [], run.name, { run });
   if (replay) applyStep(replay.seek(replay.end));
   setReplayPlaying(false);
   updateReplayStatus();
   runsStatus(`Opened "${run.name}".`);
-  showView("timing");
+  updateTiming(true);
+  showView(viewName);
 }
 
 byId("run-save").addEventListener("click", () => {
@@ -368,6 +765,10 @@ function clearAll(): void {
   select(null);
   highlight(null);
   byId("clear-highlight").hidden = true;
+  // The next run can have just as many events: the timeline and steps are versioned by event count, so start over.
+  timing = null;
+  steps = null;
+  stepsRenderKey = "";
   uiDirty = true;
 }
 
@@ -411,6 +812,7 @@ function frame(now: number): void {
     updateUi();
   }
   if (!timing || timing.version !== store.stats.events) updateTiming();
+  updateSteps();
   requestAnimationFrame(frame);
 }
 
@@ -999,7 +1401,14 @@ console.info(HELP);
 chooseScenario(scenarioId);
 setKnob("speed", SIM_SPEEDS.indexOf(simSpeed));
 showTab("simulate");
-showView("large");
+applySimple(simple);
+showView("steps");
+// Start on the newest saved run, so the steps view has something to show; a new visitor starts empty.
+void refreshSavedRuns().then(async () => {
+  if (store.stats.events || !savedRuns.length) return;
+  const run = await runStore.get(savedRuns[0].id);
+  if (run && !store.stats.events) openRun(run, activeView);
+});
 showDetails();
 updateUi();
 requestAnimationFrame(frame);
