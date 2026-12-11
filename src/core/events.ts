@@ -9,6 +9,8 @@ export const EVENT_FORMAT_VERSION = 2;
 export const EVENT_FORMAT_VERSIONS: readonly number[] = [1, 2];
 export const RUN_SOURCES = ["simulated", "replayed", "live", "recorded"] as const;
 export type RunSource = (typeof RUN_SOURCES)[number];
+export const TEST_RESULTS = ["passed", "failed", "skipped"] as const;
+export type TestResult = (typeof TEST_RESULTS)[number];
 
 export const RESOURCE_STATES = ["pending", "in_progress", "done", "failed"] as const;
 export type ResourceState = (typeof RESOURCE_STATES)[number];
@@ -79,6 +81,18 @@ export interface RunInfo extends Base {
   name?: string;
   source?: RunSource;
   concurrency?: number;
+  /** An arrange run: the arrangement's id, its suite, the blueprint's revision and the scope it ran for. */
+  arrangement?: string;
+  suite?: string;
+  revision?: number;
+  scope?: string;
+}
+/** An arrange run: a test that used the arranged data ended. `got` says what it was given ("LR-001, reporter user-03"). */
+export interface TestEnded extends Base {
+  event: "test.ended";
+  test: string;
+  got?: string;
+  result: TestResult;
 }
 export interface CallSucceeded extends Base {
   event: "call.succeeded";
@@ -131,7 +145,8 @@ export type GraphEvent =
   | ResourceReady
   | RunInfo
   | StepStarted
-  | StepEnded;
+  | StepEnded
+  | TestEnded;
 
 export type EventName = GraphEvent["event"];
 export const EVENT_NAMES: readonly EventName[] = [
@@ -146,6 +161,7 @@ export const EVENT_NAMES: readonly EventName[] = [
   "run.info",
   "step.started",
   "step.ended",
+  "test.ended",
 ];
 
 const MAX_BATCH = 1000;
@@ -242,7 +258,14 @@ export function parseEvent(input: unknown, now: () => number = Date.now): ParseR
       case "resource.ready":
         need("id");
         break;
+      case "test.ended":
+        need("test");
+        need("got", false);
+        break;
       case "run.info":
+        need("arrangement", false);
+        need("suite", false);
+        need("scope", false);
         need("name", false);
         break;
     }
@@ -310,6 +333,16 @@ export function parseEvent(input: unknown, now: () => number = Date.now): ParseR
         return { ok: false, error: `"concurrency" must be a whole number of at least 1` };
       event.concurrency = o.concurrency;
     }
+    if (o.revision !== undefined) {
+      if (typeof o.revision !== "number" || !Number.isInteger(o.revision) || o.revision < 0)
+        return { ok: false, error: `"revision" must be a whole number` };
+      event.revision = o.revision;
+    }
+  }
+  if (name === "test.ended") {
+    if (!(TEST_RESULTS as readonly unknown[]).includes(o.result))
+      return { ok: false, error: `"result" must be one of ${TEST_RESULTS.join(", ")}` };
+    event.result = o.result;
   }
   return { ok: true, event: event as unknown as GraphEvent };
 }

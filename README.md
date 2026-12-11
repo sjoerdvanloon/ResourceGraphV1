@@ -143,7 +143,8 @@ marked **v2**; a version-1 log is a valid version-2 log without them.
 | `step.started` (**v2**) | `step`, `operation`?, `collection`?, `parent`?, `label`? | A step of the script began (`Users` / `createUser`). `parent` is the step it runs in, so steps nest |
 | `step.ended` (**v2**) | `step`, `error`? | The step ended; `error` when it threw |
 | `resource.ready` (**v2**) | `id` | The resource's dependencies are done; from now on it only waits for a slot |
-| `run.info` (**v2**) | `name`?, `source`? (`simulated`, `replayed`, `live`, `recorded`), `concurrency`? | Describes the run; `concurrency` is the limit it ran with, used when the timing views reschedule it |
+| `run.info` (**v2**) | `name`?, `source`? (`simulated`, `replayed`, `live`, `recorded`), `concurrency`?, `arrangement`?, `suite`?, `revision`?, `scope`? | Describes the run; `concurrency` is the limit it ran with, used when the timing views reschedule it. An arrange run names its arrangement, suite and blueprint revision |
+| `test.ended` (**v2**) | `test`, `got`?, `result` (`passed`, `failed`, `skipped`) | After an arrange run: a test that used the data ended; `got` says what it was given (`LR-001, reporter user-03`) |
 | `call.succeeded` | `call` | The call finished well |
 | `call.failed` | `call`, `error`? | The call gave up |
 | `call.retried` | `call`, `attempt`? (≥ 2), `error`? | The current attempt failed and a new one starts now |

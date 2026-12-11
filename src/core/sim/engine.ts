@@ -128,6 +128,8 @@ export interface Scenario {
   baseLatency?(resource: SimResource, ctx: ScenarioContext): number;
   /** Latency spread around the base, 0..1 (0.4 is ±40%); the default is a wide spread. */
   jitter?(ctx: ScenarioContext): number;
+  /** Every call takes exactly its base latency: no spread, no slow tail (a replay of recorded times). */
+  exact?: boolean;
   /** Resources of this type created in one call, at most. */
   batchSize?(type: string, ctx: ScenarioContext): number;
   /** The step that creates each type (its collection and operation); `stepFor` falls back to "create <type>". */
@@ -139,6 +141,8 @@ export interface Scenario {
 export interface StepDef {
   collection: string;
   operation: string;
+  /** How the step reads in the UI ("Ten users"); arrange runs use the blueprint node's label. */
+  label?: string;
 }
 
 /** The step a resource type belongs to; the same fallback the steps view uses for logs without steps. */
@@ -306,7 +310,7 @@ export class Simulation {
       const def = stepFor(this.scenario, type);
       step = { id: `s${this.#steps.size + 1}`, open: 0, ended: false };
       this.#steps.set(key, step);
-      this.#emit({ event: "step.started", ts: this.#ts(), step: step.id, operation: def.operation, collection: def.collection });
+      this.#emit({ event: "step.started", ts: this.#ts(), step: step.id, operation: def.operation, collection: def.collection, ...(def.label ? { label: def.label } : {}) });
     }
     step.open++;
   }
@@ -499,6 +503,7 @@ export class Simulation {
 
   #latency(resource: SimResource, batch = 1): number {
     const rng = this.#rng;
+    if (this.scenario.exact) return Math.max(1, this.#base(resource) * (1 + BATCH_OVERHEAD * (batch - 1)));
     const tail = rng() < 0.04 ? 3 + rng() * 3 : 1;
     const jitter = this.scenario.jitter?.(this.#ctx());
     const spread = jitter === undefined ? 0.35 + rng() * 1.3 : Math.max(0.05, 1 + jitter * (2 * rng() - 1));

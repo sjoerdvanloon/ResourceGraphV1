@@ -1,6 +1,6 @@
 // The graph store: folds events into resources, calls and edges, and keeps the counters up to date as it goes.
 // Pure TypeScript, no DOM. The view drains `takeChanges()` once per frame and only touches what changed.
-import type { EdgeKind, GraphEvent, ResourceState, RunSource } from "./events.ts";
+import type { EdgeKind, GraphEvent, ResourceState, RunSource, TestResult } from "./events.ts";
 import { IncrementalLayout, type Point } from "./layout.ts";
 
 export interface Attempt {
@@ -119,9 +119,23 @@ export interface RunInfoState {
   name?: string;
   source?: RunSource;
   concurrency?: number;
+  arrangement?: string;
+  suite?: string;
+  revision?: number;
+  scope?: string;
+}
+
+/** An arrange run: a test that used the arranged data (`test.ended`). */
+export interface TestRecord {
+  test: string;
+  got?: string;
+  result: TestResult;
+  ts: number;
 }
 
 export class GraphStore {
+  /** Tests that reported back after an arrange run, in order. */
+  readonly tests: TestRecord[] = [];
   readonly resources = new Map<string, ResourceRecord>();
   readonly calls = new Map<string, CallRecord>();
   readonly edges = new Map<string, EdgeRecord>();
@@ -147,6 +161,7 @@ export class GraphStore {
     this.calls.clear();
     this.edges.clear();
     this.steps.clear();
+    this.tests.length = 0;
     this.log.length = 0;
     this.info = {};
     this.#layout.reset();
@@ -218,10 +233,17 @@ export class GraphStore {
         this.info = {
           name: event.name ?? this.info.name,
           source: event.source ?? this.info.source,
+          arrangement: event.arrangement ?? this.info.arrangement,
+          suite: event.suite ?? this.info.suite,
+          revision: event.revision ?? this.info.revision,
+          scope: event.scope ?? this.info.scope,
           concurrency: event.concurrency ?? this.info.concurrency,
         };
         break;
       }
+      case "test.ended":
+        this.tests.push({ test: event.test, got: event.got, result: event.result, ts: event.ts });
+        break;
       case "step.started": {
         if (this.steps.has(event.step)) {
           s.ignored++;
