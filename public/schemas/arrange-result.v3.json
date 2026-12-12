@@ -1,0 +1,124 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://resourcegraph.sjoerdvanloon.nl/schemas/arrange-result.v3.json",
+  "title": "Resource Graph arrange or destroy result, version 3: the values the worker set",
+  "type": "object",
+  "required": [
+    "format",
+    "version",
+    "action",
+    "requestId",
+    "runId",
+    "status",
+    "resources"
+  ],
+  "properties": {
+    "format": {
+      "const": "resourcegraph.arrange-result"
+    },
+    "version": {
+      "const": 3
+    },
+    "action": {
+      "enum": [
+        "arrange",
+        "destroy"
+      ]
+    },
+    "requestId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$"
+    },
+    "runId": {
+      "type": "string"
+    },
+    "name": {
+      "type": "string"
+    },
+    "status": {
+      "enum": [
+        "queued",
+        "running",
+        "ready",
+        "failed",
+        "destroyed"
+      ]
+    },
+    "startedAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "endedAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "resources": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "key",
+          "kind",
+          "status"
+        ],
+        "properties": {
+          "key": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$"
+          },
+          "kind": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$"
+          },
+          "status": {
+            "enum": [
+              "created",
+              "deleted",
+              "failed",
+              "skipped"
+            ],
+            "description": "skipped: something it needs failed, so it was never tried"
+          },
+          "needs": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$"
+            },
+            "uniqueItems": true,
+            "description": "Keys of the resources that must exist first"
+          },
+          "name": {
+            "type": "string"
+          },
+          "externalId": {
+            "type": "string"
+          },
+          "set": {
+            "type": "object",
+            "description": "Only the values the worker set; the caller merges them with what it sent"
+          },
+          "secrets": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Names in `set` that are secret: handed over once, never in an event"
+          },
+          "error": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "events": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "event"
+        ]
+      }
+    }
+  }
+}

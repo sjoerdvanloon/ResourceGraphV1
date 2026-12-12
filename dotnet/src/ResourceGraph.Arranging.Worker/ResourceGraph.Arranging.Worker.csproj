@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <IsPackable>true</IsPackable>
+    <Description>Runs arrangers for typed resource graphs in the background and streams each run to Resource Graph.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <ProjectReference Include="../ResourceGraph.Arranging/ResourceGraph.Arranging.csproj" />
+  </ItemGroup>
+
+</Project>

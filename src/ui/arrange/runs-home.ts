@@ -126,14 +126,14 @@ export class RunsHome {
         "div",
         { class: "panel runs-way" },
         el("h3", { text: "Open a file" }),
-        el("p", { class: "hint", text: "An arrange or destroy request (contract version 1 or 2), a result, or an event log (NDJSON) from the runner." }),
+        el("p", { class: "hint", text: "An arrange or destroy request (a blueprint, or a typed graph: contract version 1 to 3), a result, or an event log (NDJSON) from a runner." }),
         el("div", { class: "buttons" }, open, file),
       ),
       el(
         "div",
         { class: "panel runs-way" },
         el("h3", { text: "Live" }),
-        el("p", { class: "hint", text: "Follow a runner as it works: server-sent events or a WebSocket, straight from your browser." }),
+        el("p", { class: "hint", text: "Follow a runner or the C# worker as it works: server-sent events or a WebSocket, straight from your browser." }),
         el("div", { class: "buttons" }, live),
       ),
     );

@@ -1,0 +1,287 @@
+using System.Collections.Concurrent;
+using System.Net;
+using System.Text.Json;
+using System.Threading.Channels;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+
+namespace ResourceGraph.Arranging.Worker;
+
+public sealed class ArrangingOptions
+{
+    /// <summary>Calls at once per run, when the request does not say.</summary>
+    public int Concurrency { get; set; } = 8;
+    /// <summary>Retries after an <see cref="ArrangeRetryException"/>, when the request does not say.</summary>
+    public int Retries { get; set; } = 2;
+    public TimeSpan RetryDelay { get; set; } = TimeSpan.FromMilliseconds(250);
+    /// <summary>Runs at the same time; the rest wait in the queue.</summary>
+    public int ParallelRuns { get; set; } = 4;
+    /// <summary>Finished runs kept in memory for the live view and for a destroy by run id.</summary>
+    public int KeepRuns { get; set; } = 200;
+    /// <summary>The site that may read the event streams from a browser.</summary>
+    public string WatchOrigin { get; set; } = "https://resourcegraph.sjoerdvanloon.nl";
+    /// <summary>
+    /// Off: only this computer can use the worker, because results hold passwords and there is no sign-in yet. Turn it on
+    /// only with <c>app.MapArranging().RequireAuthorization()</c> and https in front.
+    /// </summary>
+    public bool AllowRemoteCallers { get; set; }
+}
+
+public sealed class ArrangingBuilder
+{
+    internal ArrangingBuilder(IServiceCollection services) => Services = services;
+
+    public IServiceCollection Services { get; }
+    internal ArrangerRegistry Registry { get; } = new();
+
+    /// <summary>Adds an arranger class; its kind comes from the spec it handles.</summary>
+    public ArrangingBuilder Add<TArranger>() where TArranger : class
+    {
+        var handles = typeof(TArranger).GetInterfaces().Where(i => i.IsGenericType && i.GetGenericTypeDefinition() == typeof(IArranger<,>)).ToList();
+        if (handles.Count == 0) throw new InvalidOperationException($"{typeof(TArranger).Name} does not implement IArranger<spec, final>.");
+        Services.AddScoped<TArranger>();
+        foreach (var i in handles)
+        {
+            var add = typeof(ArrangerRegistry).GetMethod(nameof(ArrangerRegistry.Add), System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+            add.MakeGenericMethod([.. i.GetGenericArguments(), typeof(TArranger)]).Invoke(Registry, System.Reflection.BindingFlags.DoNotWrapExceptions, null, null, null);
+        }
+        return this;
+    }
+}
+
+public static class ArrangingExtensions
+{
+    /// <summary>Adds the background runner. Add your arrangers on what it returns.</summary>
+    public static ArrangingBuilder AddArranging(this IServiceCollection services, Action<ArrangingOptions>? configure = null)
+    {
+        var options = new ArrangingOptions();
+        configure?.Invoke(options);
+        var builder = new ArrangingBuilder(services);
+        services.AddSingleton(options);
+        services.AddSingleton(builder.Registry);
+        services.AddSingleton<ArrangeRunner>();
+        services.AddSingleton<ArrangeQueue>();
+        services.AddHostedService(s => s.GetRequiredService<ArrangeQueue>());
+        return builder;
+    }
+
+    /// <summary>Maps POST and GET /api/arrange, the event stream, the claim and DELETE.</summary>
+    public static RouteGroupBuilder MapArranging(this IEndpointRouteBuilder app)
+    {
+        var options = app.ServiceProvider.GetRequiredService<ArrangingOptions>();
+        var group = app.MapGroup("/api/arrange");
+        group.AddEndpointFilter(async (context, next) =>
+        {
+            var http = context.HttpContext;
+            // The host name too: otherwise a web page could reach a worker on this computer through a DNS name of its own.
+            if (options.AllowRemoteCallers || IsLocal(http)) return await next(context);
+            return Results.StatusCode(StatusCodes.Status403Forbidden);
+        });
+
+        group.MapPost("", async (HttpContext http, ArrangeQueue queue) =>
+        {
+            WireRequest? request;
+            // JSON only: a form on a web page cannot send that without asking first.
+            if (!http.Request.HasJsonContentType()) return Results.StatusCode(StatusCodes.Status415UnsupportedMediaType);
+            try { request = await JsonSerializer.DeserializeAsync<WireRequest>(http.Request.Body, ArrangeJson.Options, http.RequestAborted); }
+            catch (JsonException error) { return Problem(400, $"The request is not valid JSON for this contract{(error.Path is { Length: > 1 } path ? $" (at {path})" : "")}."); }
+            if (request is null) return Problem(400, "A request is one JSON object.");
+            if (queue.Add(request, out var run) is { } refused) return Problem(refused.Status, [.. refused.Errors]);
+            var events = $"{http.Request.Scheme}://{http.Request.Host}{http.Request.PathBase}/api/arrange/{run!.Id}/events";
+            return Json(new WireAccepted(run.Id, run.Status, run.Claim, events, $"{options.WatchOrigin}/#runs/live/{Uri.EscapeDataString(events)}"), 202);
+        });
+
+        group.MapGet("{id}", async (string id, int? wait, ArrangeQueue queue, HttpContext http) =>
+        {
+            if (queue.Find(id) is not { } run) return Results.NotFound();
+            if (wait > 0) await Task.WhenAny(run.Finished, Task.Delay(TimeSpan.FromSeconds(Math.Min(wait.Value, 30)), http.RequestAborted));
+            return Json(run.Result());
+        });
+
+        group.MapPost("{id}/claim", (string id, HttpContext http, ArrangeQueue queue) =>
+        {
+            if (queue.Find(id) is not { } run) return Results.NotFound();
+            if (!run.Finished.IsCompleted) return Problem(409, "The run is not finished yet.");
+            http.Response.Headers.CacheControl = "no-store";
+            return run.TakeResult(http.Request.Headers[Wire.ClaimHeader]) is { } result ? Json(result) : Problem(409, "The claim is wrong, or the result was already collected.");
+        });
+
+        group.MapDelete("{id}", (string id, ArrangeQueue queue, HttpContext http) =>
+        {
+            if (queue.Find(id) is not { } run) return Results.NotFound();
+            var request = new WireRequest { Action = ArrangeAction.Destroy, RequestId = $"req-{Guid.NewGuid():N}", Name = Cut($"Destroy {run.Request.Name ?? run.Request.RequestId}"), Scope = run.Request.Scope, Environment = run.Request.Environment, Target = new WireTarget(RunId: id) };
+            if (queue.Add(request, out var destroy) is { } refused) return Problem(refused.Status, [.. refused.Errors]);
+            var events = $"{http.Request.Scheme}://{http.Request.Host}{http.Request.PathBase}/api/arrange/{destroy!.Id}/events";
+            return Json(new WireAccepted(destroy.Id, destroy.Status, destroy.Claim, events, $"{options.WatchOrigin}/#runs/live/{Uri.EscapeDataString(events)}"), 202);
+        });
+
+        group.MapGet("{id}/events", async (string id, HttpContext http, ArrangeQueue queue, IHostApplicationLifetime lifetime) =>
+        {
+            AllowWatching(http, options);
+            if (queue.Find(id) is not { } run)
+            {
+                http.Response.StatusCode = 404;
+                return;
+            }
+            http.Response.ContentType = "text/event-stream";
+            http.Response.Headers.CacheControl = "no-store";
+            using var stop = CancellationTokenSource.CreateLinkedTokenSource(http.RequestAborted, lifetime.ApplicationStopping);
+            try
+            {
+                // After a reconnect the browser says what it last saw; send only what it missed.
+                var from = int.TryParse(http.Request.Headers["Last-Event-ID"], out var last) ? last : 0;
+                await http.Response.Body.FlushAsync(stop.Token);
+                await foreach (var (id2, lines) in run.ReadEvents(from, stop.Token))
+                {
+                    await http.Response.WriteAsync($"id: {id2}\ndata: [{string.Join(",", lines)}]\n\n", stop.Token);
+                    await http.Response.Body.FlushAsync(stop.Token);
+                }
+                await http.Response.WriteAsync("event: end\ndata: {}\n\n", stop.Token);
+            }
+            catch (OperationCanceledException) { }
+        });
+
+        group.MapMethods("{id}/events", [HttpMethods.Options], (HttpContext http) =>
+        {
+            AllowWatching(http, options);
+            return Results.NoContent();
+        });
+        return group;
+    }
+
+    private static string Cut(string name) => name.Length > 120 ? name[..120] : name;
+
+    private static bool IsLocal(HttpContext http)
+    {
+        var address = http.Connection.RemoteIpAddress;
+        return (address is null || IPAddress.IsLoopback(address)) && IsLocalHost(http.Request.Host.Host);
+    }
+
+    private static bool IsLocalHost(string host) => host.Equals("localhost", StringComparison.OrdinalIgnoreCase) || IPAddress.TryParse(host.Trim('[', ']'), out var ip) && IPAddress.IsLoopback(ip);
+
+    /// <summary>Only the events are open to a browser page, and only to Resource Graph: they hold no secrets.</summary>
+    private static void AllowWatching(HttpContext http, ArrangingOptions options)
+    {
+        var origin = http.Request.Headers.Origin.ToString();
+        http.Response.Headers.Vary = "Origin";
+        if (origin != options.WatchOrigin && !(Uri.TryCreate(origin, UriKind.Absolute, out var uri) && IsLocalHost(uri.Host))) return;
+        http.Response.Headers.AccessControlAllowOrigin = origin;
+        http.Response.Headers.AccessControlAllowMethods = "GET, OPTIONS";
+        http.Response.Headers.AccessControlAllowHeaders = "Last-Event-ID, Cache-Control";
+        http.Response.Headers["Access-Control-Allow-Private-Network"] = "true";
+    }
+
+    private static IResult Json<T>(T value, int status = 200) => Results.Json(value, ArrangeJson.Options, statusCode: status);
+
+    private static IResult Problem(int status, params string[] errors) => Json(new WireProblem(errors), status);
+}
+
+/// <summary>The runs: waiting, running and finished. In memory, so a restart forgets them (what they made stays).</summary>
+internal sealed class ArrangeQueue(ArrangerRegistry registry, ArrangeRunner runner, ArrangingOptions options, ILogger<ArrangeQueue> log) : BackgroundService
+{
+    private readonly Channel<ArrangeRun> _waiting = Channel.CreateUnbounded<ArrangeRun>();
+    private readonly ConcurrentDictionary<string, ArrangeRun> _runs = [];
+    private readonly Lock _adding = new();
+
+    public sealed record Refusal(int Status, IReadOnlyList<string> Errors);
+
+    public ArrangeRun? Find(string id) => _runs.GetValueOrDefault(id);
+
+    /// <summary>Checks the request completely before anything is made, then queues it. Null when it was accepted.</summary>
+    public Refusal? Add(WireRequest request, out ArrangeRun? run)
+    {
+        run = null;
+        if (Wire.Check(request) is { Count: > 0 } errors) return new(400, errors);
+        lock (_adding)
+        {
+            if (_runs.Values.Any(r => r.Request.RequestId == request.RequestId)) return new(409, [$"The request \"{request.RequestId}\" was already received; use another id."]);
+            List<RunItem>? items;
+            Refusal? refused;
+            if (request.Action == ArrangeAction.Arrange) refused = ToArrange(request, out items);
+            else if (request.Target!.RunId is { } id) refused = ToDestroy(id, out items);
+            else refused = ToDestroy(request.Target.Resources!, out items);
+            if (refused is not null) return refused;
+            run = new ArrangeRun(request, items!);
+            _runs[run.Id] = run;
+            Trim();
+        }
+        _waiting.Writer.TryWrite(run);
+        return null;
+    }
+
+    private Refusal? Unknown(IEnumerable<string> kinds) => kinds.Distinct().Where(k => registry.Find(k) is null).ToList() is { Count: > 0 } unknown
+        ? new(400, [.. unknown.Select(k => $"This worker has no arranger for the kind \"{k}\"; it has {string.Join(", ", registry.Kinds.Order())}.")]) : null;
+
+    private Refusal? ToArrange(WireRequest request, out List<RunItem>? items)
+    {
+        items = null;
+        var resources = request.Graph!.Resources;
+        if (Unknown(resources.Select(r => r.Kind)) is { } unknown) return unknown;
+        var errors = new List<string>();
+        foreach (var r in resources)
+            try { r.Spec.Deserialize(registry.Find(r.Kind)!.Map.SpecType, ArrangeJson.Options); }
+            catch (JsonException error) { errors.Add($"The spec of \"{r.Key}\" does not fit {registry.Find(r.Kind)!.Map.SpecType.Name}{(error.Path is { Length: > 1 } path ? $" (at {path})" : "")}."); }
+        if (errors.Count > 0) return new(400, errors);
+        items = [.. resources.Select(r => new RunItem { Key = r.Key, Kind = r.Kind, Arranger = registry.Find(r.Kind)!, Needs = r.Needs?.Distinct().ToList() ?? [], Spec = r.Spec })];
+        return null;
+    }
+
+    private Refusal? ToDestroy(string runId, out List<RunItem>? items)
+    {
+        items = null;
+        if (Find(runId) is not { Destroying: false } made) return new(400, [$"There is no arrange run \"{runId}\" here; send the resources instead."]);
+        if (!made.Finished.IsCompleted) return new(409, [$"The run \"{runId}\" is not finished yet."]);
+        items = [.. made.Items.Where(i => i.Status == ResourceStatus.Created).Select(i => new RunItem { Key = i.Key, Kind = i.Kind, Arranger = i.Arranger, Needs = i.Needs, Name = i.Name, ExternalId = i.ExternalId, Final = i.Arranger.Map.FromSet(i.Arranger.Map.ReadSet(i.Final!, includeSecrets: false)) })];
+        return items.Count > 0 ? null : new(400, ["There is nothing to destroy: the run made nothing."]);
+    }
+
+    private Refusal? ToDestroy(IReadOnlyList<WireTargetResource> targets, out List<RunItem>? items)
+    {
+        items = null;
+        if (Unknown(targets.Select(t => t.Kind)) is { } unknown) return unknown;
+        var errors = new List<string>();
+        var list = new List<RunItem>();
+        foreach (var t in targets)
+        {
+            var arranger = registry.Find(t.Kind)!;
+            try
+            {
+                var final = arranger.Map.FromSet(t.Set);
+                var id = arranger.Map.Id;
+                if (arranger.Map.Missing(final).Contains(id.Property.Name)) errors.Add($"\"{t.Key}\" has no \"{id.JsonName}\", so it cannot be found.");
+                list.Add(new RunItem { Key = t.Key, Kind = t.Kind, Arranger = arranger, Needs = t.Needs?.Distinct().ToList() ?? [], Name = t.Name, ExternalId = id.Property.GetValue(final)?.ToString(), Final = final });
+            }
+            catch (JsonException) { errors.Add($"The values of \"{t.Key}\" do not fit {arranger.Map.FinalType.Name}."); }
+        }
+        if (errors.Count > 0) return new(400, errors);
+        items = list;
+        return null;
+    }
+
+    /// <summary>Forgets the oldest finished runs.</summary>
+    private void Trim()
+    {
+        foreach (var old in _runs.Values.Where(r => r.Finished.IsCompleted).OrderByDescending(r => r.EndedAt).Skip(options.KeepRuns)) _runs.TryRemove(old.Id, out _);
+    }
+
+    protected override async Task ExecuteAsync(CancellationToken stopping)
+    {
+        await Task.WhenAll(Enumerable.Range(0, Math.Max(1, options.ParallelRuns)).Select(async _ =>
+        {
+            try
+            {
+                await foreach (var run in _waiting.Reader.ReadAllAsync(stopping))
+                {
+                    log.LogInformation("Run {Run} starts: {Action}, {Count} resources, request {Request}", run.Id, run.Request.Action, run.Items.Count, run.Request.RequestId);
+                    await runner.RunAsync(run, stopping);
+                    log.LogInformation("Run {Run} ended: {Status}", run.Id, run.Status);
+                }
+            }
+            catch (OperationCanceledException) when (stopping.IsCancellationRequested) { }
+        }));
+    }
+}

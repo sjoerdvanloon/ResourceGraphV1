@@ -1,14 +1,17 @@
 // Writes the arrange contract's JSON Schemas to public/schemas/, from src/core/arrange/contract.ts. The site serves
-// them at /schemas/arrange-request.v2.json and /schemas/arrange-result.v2.json (version 1 stays as it was published);
+// them at /schemas/ (version 2 for blueprints, version 3 for typed graphs; version 1 stays as it was published);
 // tests/arrange-contract.test.ts fails
 // when they are out of date.
 import { mkdir, writeFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import { ARRANGE_REQUEST_SCHEMA, ARRANGE_RESULT_SCHEMA } from "../src/core/arrange/contract.ts";
+import { TYPED_REQUEST_SCHEMA, TYPED_RESULT_SCHEMA } from "../src/core/arrange/typed.ts";
 
 export const SCHEMA_FILES = {
   "arrange-request.v2.json": ARRANGE_REQUEST_SCHEMA,
   "arrange-result.v2.json": ARRANGE_RESULT_SCHEMA,
+  "arrange-request.v3.json": TYPED_REQUEST_SCHEMA,
+  "arrange-result.v3.json": TYPED_RESULT_SCHEMA,
 };
 
 export function schemaText(schema) {

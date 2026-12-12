@@ -2,9 +2,10 @@
 
 "Test data arranged and destroyed, live". The priority, in this order:
 
-1. **Receive** a graph of resources from another system (a request: contract version 2, `action` arrange or destroy).
-2. **Arrange or destroy** it in the background (simulated in the site today; the headless runner with real adapters;
-   later the service).
+1. **Receive** a graph of resources from another system (a request, `action` arrange or destroy: contract version 3 for
+   the caller's typed classes, version 2 for a blueprint).
+2. **Arrange or destroy** it in the background (the C# worker in `dotnet/`, on the same computer as the caller; the
+   headless JavaScript runner with adapters; simulated in the site).
 3. **Visualise** it live: the async calls in flight, the graph building up or coming down, each node's state, retries
    and failures, and the final names and ids handed over.
 
@@ -35,6 +36,25 @@ untouched. Static site, no server, no accounts, no secrets.
 - Opening a file (`ArrangeApp.openFile`): a request is received; a result is saved as a run (`eventsFromResult`
   makes a graph when it has no events); anything else goes through `parseRunFile` (a saved run or NDJSON).
 - Simple mode applies everywhere: dev-only views and source tabs are hidden, simple sentences shown.
+
+## Typed graphs: contract version 3 and `dotnet/`
+
+- What the owner asked for: the sender and the worker share typed C# classes. A spec goes out, the arranger makes the
+  real thing and returns only what `[ArrangeSets]` marks, and the sender's library completes the final objects, links
+  between them included. The code that makes things runs in a **C# worker** (the owner's choice). How to use it is in
+  `dotnet/README.md`; keep that file in step with the code.
+- `src/core/arrange/typed.ts` is the site's side: types, schemas, `parseTypedRequest` and `parseTypedResult` (drops the
+  values in `secrets`), `simulateTyped`, `typedDestroyPlan`, `eventsFromTypedResult`. `ArrangeApp.openFile` uses it for
+  version 3 files.
+- `dotnet/src/ResourceGraph.Arranging` (shared, no dependencies): `ResourceMap.cs` decides how each property of a final
+  class is filled and refuses a class that cannot work; `Wire.cs` is the JSON and its checks; `Arranged.cs` completes the
+  objects. `dotnet/src/ResourceGraph.Arranging.Worker`: `ArrangeRunner.cs` (the order, slots, retries, events),
+  `ArrangeRun.cs` (state, the claim, cleaning secrets out of texts), `Arranging.cs` (set-up, endpoints, the queue).
+- `tests/fixtures/typed-request.v3.json` is read by both test suites: a change to the JSON must pass both
+  (`npm run check` and `npm run check:dotnet`), and after release is a new version.
+- Rules that must keep holding, each with a test in `WorkerTests.cs`: a password reaches only the caller with the claim,
+  once, and never an event, a log, a plain GET or the site; only `ArrangeRetryException` is retried; nothing is made
+  before the whole request is checked; without sign-in only this computer may call, by address and by host name.
 
 ## Arrange and authoring (later)
 
@@ -80,10 +100,11 @@ untouched. Static site, no server, no accounts, no secrets.
 | `npm run dev` | Vite dev server on http://localhost:5291 (`.claude/launch.json`: `resourcegraph-dev`) |
 | `npm test` | Node's test runner on `tests/**/*.test.ts` (Node ≥ 22.18 strips types itself) |
 | `npm run check` | The gate: typecheck, lint, tests (fails on skipped or todo tests), settings check, build |
+| `npm run check:dotnet` | The C# tests (.NET 10 SDK). Not part of `npm run check`, which also has to run without .NET: run both when the contract or `dotnet/` changes |
 | `npm run build` | `dist/` plus `dist/version.json` |
 | `npm run sample` | Rewrites `public/examples/sample.ndjson`; `tests/sample.test.ts` fails when it is out of date |
 | `npm run recorder` | Builds `public/recorder.mjs`, `arrange.mjs`, `arrange-contract.mjs` and `arrange-blueprint.mjs` (`MODULES` in `scripts/build-recorder.mjs`); `tests/recorder.test.ts` and `tests/arrange-runner.test.ts` fail when they are out of date |
-| `npm run schemas` | Writes `public/schemas/arrange-request.v2.json` and `arrange-result.v2.json` (the v1 files stay as published) from `contract.ts`; `tests/arrange-contract.test.ts` fails when they are out of date |
+| `npm run schemas` | Writes the v2 schemas in `public/schemas/` from `contract.ts` and the v3 ones from `typed.ts` (the v1 files stay as published); `tests/arrange-contract.test.ts` fails when they are out of date |
 
 GitHub Actions is off for the owner's repos: `npm run check` is the gate. `.github/workflows/secrets.yml` (gitleaks)
 and `.github/dependabot.yml` are there for when Actions is back on.
@@ -220,7 +241,17 @@ until then):
 
 ## Later: running as a service
 
-Not built yet: the site stays a static page with no server in this round. The plan, so today's code fits it:
+Partly built: the C# worker (`dotnet/`) has the API below for contract version 3, on the caller's own computer, with
+its runs in memory. The site itself stays a static page. Not built: PostgreSQL, callers on other computers, shared
+resources between runs, and the same API for blueprints (version 2). Choices that changed the plan below:
+
+- The workers are C#, because the code that makes things shares the caller's classes. JobKit and AppKeys are TypeScript
+  kits and cannot run inside it; a C# worker would use the same `jobs` ideas (leases, guarded status writes) on the
+  tables below, and check keys in the AppKeys format itself, or sit behind a small TypeScript front that uses the kits.
+- Secrets in a result go through the one-time claim, so `arrange_resources` never stores them; a restart before the
+  claim loses the passwords, and the run should then be destroyed and made again.
+
+The plan as first written:
 
 - **The contract** is `src/core/arrange/contract.ts` (README, "Arrange request and result"): an `ArrangeRequest`
   comes in, an `ArrangeResult` goes back with the final names and external ids. Both are versioned and have JSON

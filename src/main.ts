@@ -647,8 +647,10 @@ function nowRunning(): NowRunning | null {
   if (!session && !liveOpen && !playing) return null;
   const s = store.stats;
   return {
-    runId: session?.source === "live" ? undefined : session?.id,
-    name: session?.name ?? store.info.name ?? "Live stream",
+    // A stream is a run like any other once it has ended and is saved.
+    runId: session?.source === "live" && !session.saved ? undefined : session?.id,
+    // A stream says what it runs; until then, where it comes from.
+    name: (session?.source === "live" ? store.info.name : undefined) ?? session?.name ?? store.info.name ?? "Live stream",
     action: store.info.action === "destroy" ? "destroy" : "arrange",
     playing: playing || liveOpen,
     live: liveOpen || session?.source === "live",
@@ -705,6 +707,12 @@ async function saveSession(): Promise<void> {
   const events = s.events ?? store.log;
   if (!events.length) return;
   s.saved = true;
+  // A stream says what it is while it runs: an arrange or destroy run keeps its name and its place in the list.
+  const info = s.source === "live" && !s.scenario ? events.find((e) => e.event === "run.info") : undefined;
+  if (info?.event === "run.info") {
+    if (info.name) s.name = info.name;
+    if (info.action) s.scenario = `${info.action}:${info.arrangement ?? ""}`;
+  }
   try {
     const run = makeRun({ id: s.id, name: s.name, source: s.source, events: [...events], scenario: s.scenario, settings: s.settings });
     await runStore.put(run);
@@ -1466,8 +1474,9 @@ const arrange = new ArrangeApp({
   runsChanged: () => refreshSavedRuns(),
   current: () => nowRunning(),
   liveEvents: () => store.log,
-  showLive() {
+  showLive(url) {
     showTab("live");
+    if (url) byId<HTMLInputElement>("live-url").value = url;
     byId<HTMLInputElement>("live-url").focus({ preventScroll: true });
   },
   showView: (name) => showView(name),

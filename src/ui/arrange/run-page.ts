@@ -76,7 +76,8 @@ export class RunPage {
       const link = el("button", { class: "linklike", text: "Destroyed by a later run", title: destroyedBy.name, attrs: { type: "button" } });
       link.addEventListener("click", () => void this.#app.openRunView(destroyedBy.id, false));
       buttons.push(link);
-    } else if (run && action === "arrange" && status !== "running") {
+    } else if (run && run.source === "simulated" && action === "arrange" && status !== "running") {
+      // Only what was simulated can be destroyed from here; a worker's data is torn down by that worker.
       const destroy = el("button", { class: "danger", text: "Destroy this run", title: "Send a destroy request for everything this run made (simulated)", attrs: { type: "button" } });
       destroy.addEventListener("click", () => void this.#app.destroyRun(run.id));
       buttons.push(destroy);

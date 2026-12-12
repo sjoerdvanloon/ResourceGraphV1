@@ -139,6 +139,12 @@
               "keep",
               "delete"
             ]
+          },
+          "needs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         }
       }

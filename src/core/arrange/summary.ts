@@ -175,8 +175,12 @@ export function runView(events: readonly GraphEvent[], arrangement?: Arrangement
   let simple: string;
   if (!ready) {
     const items = failedSteps.reduce((n, s) => n + s.failed, 0);
-    parts.push(`Not ready: ${items} item${items === 1 ? "" : "s"} of ${failedSteps.map((s) => lower(s.label)).join(" and ")} could not be made, so the tests that need them cannot run.`);
-    simple = `Something went wrong: ${failedSteps.map((s) => lower(s.label)).join(" and ")} could not be made.`;
+    const names = failedSteps.slice(0, 3).map((s) => lower(s.label));
+    if (failedSteps.length > 3) names.push(`${failedSteps.length - 3} more`);
+    // In a typed graph every resource is a step of its own, so counting its items says nothing.
+    const single = failedSteps.every((s) => s.items === 1);
+    parts.push(`Not ready: ${single ? "" : `${items} item${items === 1 ? "" : "s"} of `}${names.join(" and ")} could not be made, so the tests that need them cannot run.`);
+    simple = `Something went wrong: ${names.join(" and ")} could not be made.`;
   } else {
     parts.push(`Ready in ${seconds(makespanMs)}.`);
     if (reusedWaves.length) {

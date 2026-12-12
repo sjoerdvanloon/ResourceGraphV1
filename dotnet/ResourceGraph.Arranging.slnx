@@ -1,0 +1,14 @@
+<Solution>
+  <Folder Name="/samples/">
+    <Project Path="samples/CaseManagement.Contracts/CaseManagement.Contracts.csproj" />
+    <Project Path="samples/CaseManagement.Demo/CaseManagement.Demo.csproj" />
+    <Project Path="samples/CaseManagement.Worker/CaseManagement.Worker.csproj" />
+  </Folder>
+  <Folder Name="/src/">
+    <Project Path="src/ResourceGraph.Arranging.Worker/ResourceGraph.Arranging.Worker.csproj" />
+    <Project Path="src/ResourceGraph.Arranging/ResourceGraph.Arranging.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/ResourceGraph.Arranging.Tests/ResourceGraph.Arranging.Tests.csproj" />
+  </Folder>
+</Solution>
