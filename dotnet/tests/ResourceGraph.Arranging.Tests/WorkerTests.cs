@@ -42,7 +42,7 @@ public sealed class WorkerTests : IDisposable
     public WorkerTests()
     {
         _api = new(_system);
-        _factory = new WebApplicationFactory<Program>().WithWebHostBuilder(b => b.ConfigureTestServices(s =>
+        _factory = new WebApplicationFactory<Program>().WithWebHostBuilder(b => b.UseSetting("ARRANGE_DATABASE_URL", "").ConfigureTestServices(s =>
         {
             s.AddSingleton<ICaseApi>(_api);
             s.AddSingleton(new ArrangingOptions { RetryDelay = TimeSpan.Zero });

@@ -83,6 +83,9 @@ developers, **Script**: the generic scenario simulator below.
   `simulate`, `stats`, `log`, `clear`; `resourceGraph.help()` lists them). Examples at
   [/console-examples.html](public/console-examples.html).
 
+- **Saved by a worker** (Runs): the runs a C# worker keeps in PostgreSQL. Give its address (normally
+  `http://127.0.0.1:5310`), press Show runs and open one: it shows as it happened, or live when it still runs.
+
 ## The run bar
 
 At the top: the run you are looking at (any saved run, or the current one before it is saved), the run to **compare

@@ -1,0 +1,222 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json.Nodes;
+using CaseManagement.Contracts;
+using CaseManagement.Worker;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
+using Npgsql;
+using ResourceGraph.Arranging.Postgres;
+using ResourceGraph.Arranging.Worker;
+
+namespace ResourceGraph.Arranging.Tests;
+
+/// <summary>The worker with a real PostgreSQL, stopped and started again. Each test has a database of its own.</summary>
+public sealed class PostgresTests : IAsyncLifetime
+{
+    /// <summary>The system under test stays when the worker restarts, so it is shared by the workers of one test.</summary>
+    private readonly FakeCaseApi _system = new(new() { MaxLatencyMs = 0, BusyRate = 0 });
+    private readonly string _name = $"arrange_test_{Guid.NewGuid():N}";
+    private NpgsqlConnectionStringBuilder _server = null!;
+    private string _database = "";
+
+    public async Task InitializeAsync()
+    {
+        var address = Environment.GetEnvironmentVariable("ARRANGE_DATABASE_URL");
+        Assert.False(string.IsNullOrEmpty(address), "These tests need PostgreSQL: run them with \"npm run check:dotnet\".");
+        _server = PostgresRunStore.Settings(address);
+        Assert.True(_server.Host is "127.0.0.1" or "localhost", "These tests only run against a PostgreSQL on this computer.");
+        await Sql(_server.ConnectionString, $"create database {_name}");
+        _database = new NpgsqlConnectionStringBuilder(_server.ConnectionString) { Database = _name, Pooling = false }.ConnectionString;
+    }
+
+    public Task DisposeAsync() => Sql(_server.ConnectionString, $"drop database if exists {_name} with (force)");
+
+    private static async Task<object?> Sql(string database, string sql)
+    {
+        await using var connection = new NpgsqlConnection(database);
+        await connection.OpenAsync();
+        await using var command = new NpgsqlCommand(sql, connection);
+        return await command.ExecuteScalarAsync();
+    }
+
+    private sealed class Worker : IAsyncDisposable
+    {
+        private readonly WebApplicationFactory<Program> _factory;
+        public HttpClient Http { get; }
+        public ArrangeClient Client { get; }
+        public List<WireAccepted> Started { get; } = [];
+
+        public Worker(string database, ICaseApi api)
+        {
+            _factory = new WebApplicationFactory<Program>().WithWebHostBuilder(b => b.UseSetting("ARRANGE_DATABASE_URL", database).ConfigureTestServices(s =>
+            {
+                s.AddSingleton(api);
+                s.AddSingleton(new ArrangingOptions { RetryDelay = TimeSpan.FromMilliseconds(1) });
+            }));
+            Http = _factory.CreateClient();
+            Client = new(Http, new("test-03", new("482")) { Started = Started.Add });
+        }
+
+        public ValueTask DisposeAsync() => _factory.DisposeAsync();
+    }
+
+    /// <summary>Does something in the middle of making a user.</summary>
+    private sealed class OnUser(FakeCaseApi inner, Func<Task> before) : ICaseApi
+    {
+        public Task<Guid> CreateGroup(string name) => inner.CreateGroup(name);
+        public async Task<Guid> CreateUser(string name, string password, bool active, IReadOnlyCollection<Guid> groups)
+        {
+            await before();
+            return await inner.CreateUser(name, password, active, groups);
+        }
+        public Task<Guid> CreateCaseType(string name, IReadOnlyCollection<Guid> handledBy) => inner.CreateCaseType(name, handledBy);
+        public Task<string> CreateCase(string subject, Guid caseType, Guid reporter, Guid? handler) => inner.CreateCase(subject, caseType, reporter, handler);
+        public Task Delete(string id) => inner.Delete(id);
+    }
+
+    private static (ArrangeGraph Graph, Ref<FinalUser> Anna) Graph()
+    {
+        var graph = new ArrangeGraph();
+        var support = graph.Add("support", new UserGroupSpec { Name = "Support" });
+        var anna = graph.Add("anna", new UserSpec { UserGroups = { support }, OutOfOffice = new(new(2026, 12, 24), new(2027, 1, 2), "Away") });
+        var type = graph.Add("leave", new CaseTypeSpec { Name = "Leave request", HandledBy = { support } });
+        graph.Add("case", new CaseSpec { Subject = "Two days off", CaseType = type, Reporter = anna });
+        return (graph, anna);
+    }
+
+    private static async Task<WireResult> Wait(Worker worker, string id) => (await worker.Http.GetFromJsonAsync<WireResult>($"api/arrange/{id}?wait=20", ArrangeJson.Options))!;
+
+    private static async Task<WireResult> Destroy(Worker worker, string id)
+    {
+        var answer = await worker.Http.DeleteAsync($"api/arrange/{id}");
+        Assert.Equal(HttpStatusCode.Accepted, answer.StatusCode);
+        return await Wait(worker, (await answer.Content.ReadFromJsonAsync<WireAccepted>(ArrangeJson.Options))!.RunId);
+    }
+
+    [Fact]
+    public async Task A_run_is_the_same_after_a_restart_and_can_still_be_destroyed()
+    {
+        string id, result, events, password;
+        await using (var first = new Worker(_database, _system))
+        {
+            var (graph, anna) = Graph();
+            password = (await first.Client.ArrangeAsync(graph, "Leave")).EnsureReady().Get(anna).Password;
+            id = first.Started[0].RunId;
+            result = await first.Http.GetStringAsync($"api/arrange/{id}");
+            events = await first.Http.GetStringAsync($"api/arrange/{id}/events");
+        }
+
+        await using var second = new Worker(_database, _system);
+        Assert.True(JsonNode.DeepEquals(JsonNode.Parse(result), JsonNode.Parse(await second.Http.GetStringAsync($"api/arrange/{id}"))));
+        var again = await second.Http.GetStringAsync($"api/arrange/{id}/events");
+        Assert.Equal(Events(events), Events(again), JsonNode.DeepEquals);
+        Assert.Contains("arrange.item", events);
+
+        var run = Assert.Single((await second.Http.GetFromJsonAsync<JsonObject>("api/arrange"))!["runs"]!.AsArray())!;
+        Assert.Equal(["Leave", "ready", "arrange", "4", "0"], new[] { "name", "status", "action", "resources", "failed" }.Select(p => run[p]!.ToString()));
+
+        // The password was collected once and is nowhere in the database.
+        Assert.Equal(0L, await Sql(_database, $"select (select count(*) from arrange.runs r where r::text like '%{password}%') + (select count(*) from arrange.run_resources r where r::text like '%{password}%') + (select count(*) from arrange.run_events e where e::text like '%{password}%')"));
+        using var claim = new HttpRequestMessage(HttpMethod.Post, $"api/arrange/{id}/claim") { Headers = { { Wire.ClaimHeader, "x" } } };
+        var refused = await second.Http.SendAsync(claim);
+        Assert.Equal(HttpStatusCode.Conflict, refused.StatusCode);
+        Assert.Contains("no longer has the passwords", await refused.Content.ReadAsStringAsync());
+
+        Assert.Equal(RunStatus.Destroyed, (await Destroy(second, id)).Status);
+        Assert.Empty(_system.Ids);
+    }
+
+    private static List<JsonNode> Events(string stream) =>
+        [.. stream.Split('\n').Where(l => l.StartsWith("data: [", StringComparison.Ordinal)).SelectMany(l => JsonNode.Parse(l[6..])!.AsArray()).Select(e => e!)];
+
+    [Fact]
+    public async Task After_a_crash_it_says_what_is_there_and_what_may_be()
+    {
+        string id;
+        await using (var first = new Worker(_database, _system))
+        {
+            await first.Client.ArrangeAsync(Graph().Graph, "Leave");
+            id = first.Started[0].RunId;
+        }
+        // As the database looks when the worker dies while it makes "leave": "case" was not begun.
+        await Sql(_database, "update arrange.runs set status = 'running', ended_at = null; update arrange.run_resources set status = null, external_id = null, set_values = null where key in ('leave', 'case'); update arrange.run_resources set started = false where key = 'case'");
+
+        await using var second = new Worker(_database, _system);
+        var result = await Wait(second, id);
+        Assert.Equal(RunStatus.Failed, result.Status);
+        Assert.Equal([ResourceStatus.Created, ResourceStatus.Created, ResourceStatus.Failed, ResourceStatus.Skipped], result.Resources.Select(r => r.Status));
+        Assert.Contains("may or may not", result.Resources[2].Error);
+        Assert.Equal("the worker stopped", result.Resources[3].Error);
+        Assert.EndsWith("event: end\ndata: {}\n\n", await second.Http.GetStringAsync($"api/arrange/{id}/events"));
+        // Only what is certainly there is destroyed; "leave" still uses the group in the strict API.
+        Assert.Equal(2, (await Destroy(second, id)).Resources.Count);
+    }
+
+    [Fact]
+    public async Task Stopping_the_worker_ends_its_run_properly()
+    {
+        var reached = new TaskCompletionSource();
+        string id;
+        await using (var first = new Worker(_database, new OnUser(_system, async () => { reached.TrySetResult(); await Task.Delay(300); })))
+        {
+            var answer = await first.Http.PostAsJsonAsync("api/arrange", new WireRequest { Action = ArrangeAction.Arrange, RequestId = "stopped", Scope = new("482"), Environment = "test-03", Graph = Graph().Graph.ToWire() }, ArrangeJson.Options);
+            id = (await answer.Content.ReadFromJsonAsync<WireAccepted>(ArrangeJson.Options))!.RunId;
+            await reached.Task;
+        }
+        await using var second = new Worker(_database, _system);
+        var result = await Wait(second, id);
+        // The user that was being made was finished and is on record; the case that waited for it was never begun.
+        Assert.Equal(ResourceStatus.Created, result.Resources.Single(r => r.Key == "anna").Status);
+        Assert.Equal(ResourceStatus.Skipped, result.Resources.Single(r => r.Key == "case").Status);
+        Assert.Equal(RunStatus.Destroyed, (await Destroy(second, id)).Status);
+        Assert.Empty(_system.Ids);
+    }
+
+    [Fact]
+    public async Task Without_its_database_the_worker_makes_nothing_new()
+    {
+        // The tables go away while "anna" is being made.
+        var away = false;
+        await using var worker = new Worker(_database, new OnUser(_system, async () =>
+        {
+            if (away) return;
+            away = true;
+            await Sql(_database, "alter schema arrange rename to away");
+        }));
+        var graph = new ArrangeGraph();
+        var anna = graph.Add("anna", new UserSpec());
+        graph.Add("leave", new CaseSpec { Subject = "x", CaseType = graph.Add("type", new CaseTypeSpec { Name = "Leave" }), Reporter = anna });
+        var arranged = await worker.Client.ArrangeAsync(graph);
+        Assert.NotEqual(Guid.Empty, arranged.Get(anna).UserId); // Made, so it is still handed over.
+        Assert.Contains("could not be saved, so this was not made", arranged.Errors.Single(e => e.Contains("leave", StringComparison.Ordinal)));
+        Assert.Contains("did not start this run", (await Assert.ThrowsAsync<ArrangeException>(() => worker.Client.ArrangeAsync(Graph().Graph))).Message);
+
+        await Sql(_database, "alter schema away rename to arrange");
+        Assert.Equal(RunStatus.Destroyed, (await worker.Client.DestroyAsync(arranged)).Status);
+    }
+
+    [Fact]
+    public async Task A_request_id_stays_used_and_a_database_has_one_worker()
+    {
+        await using (var first = new Worker(_database, _system))
+        {
+            await first.Client.ArrangeAsync(Graph().Graph, requestId: "same");
+            await using var store = new PostgresRunStore(_database);
+            Assert.Contains("Another worker", (await Assert.ThrowsAsync<InvalidOperationException>(() => store.OpenAsync(default))).Message);
+        }
+        await using var second = new Worker(_database, _system);
+        Assert.Contains("already received", (await Assert.ThrowsAsync<ArrangeException>(() => second.Client.ArrangeAsync(Graph().Graph, requestId: "same"))).Message);
+    }
+
+    [Fact]
+    public void An_address_is_read_and_a_bad_one_never_shows_its_password()
+    {
+        var read = PostgresRunStore.Settings("postgresql://me:p%40ss@db.example:6543/runs?sslmode=verify-full&channel_binding=require");
+        Assert.Equal(("db.example", 6543, "runs", "me", "p@ss", SslMode.VerifyFull), (read.Host, read.Port, read.Database, read.Username, read.Password, read.SslMode));
+        foreach (var bad in new[] { "postgres://me:hunter22@db/runs?sslmode=maybe", "Host=db;Nonsense=hunter22", "postgres://me:hunter22@db" })
+            Assert.DoesNotContain("hunter22", Assert.ThrowsAny<ArgumentException>(() => PostgresRunStore.Settings(bad)).ToString());
+    }
+}

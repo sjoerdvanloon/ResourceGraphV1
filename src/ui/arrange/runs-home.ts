@@ -6,12 +6,14 @@ import type { RunMeta } from "../../core/runs.ts";
 import { el } from "../dom.ts";
 import type { ArrangeApp } from "./app.ts";
 import { badge } from "./arrangements-page.ts";
+import { WorkerRuns } from "./worker-runs.ts";
 
 const SHOWN = 40;
 
 export class RunsHome {
   readonly #root: HTMLElement;
   readonly #app: ArrangeApp;
+  readonly #worker: WorkerRuns;
   #status = "";
   #all = false;
   #choice = "";
@@ -21,6 +23,7 @@ export class RunsHome {
   constructor(root: HTMLElement, app: ArrangeApp) {
     this.#root = root;
     this.#app = app;
+    this.#worker = new WorkerRuns((stream) => app.openLiveView(stream, true));
   }
 
   setStatus(text: string): void {
@@ -41,6 +44,7 @@ export class RunsHome {
       this.#waysIn(),
       ...(this.#status ? [el("p", { class: "hint ar-status", text: this.#status, attrs: { role: "status" } })] : []),
       this.#nowBox,
+      this.#worker.element,
       this.#table(),
     );
     this.tick();

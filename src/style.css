@@ -2318,6 +2318,22 @@ button.instance-row:hover {
   max-height: none;
 }
 
+.runs-requests sj-badge {
+  white-space: nowrap;
+}
+
+.worker-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.worker-form .field {
+  flex: 1 1 220px;
+  max-width: 360px;
+}
+
 .runs-requests th,
 .runs-requests td {
   text-align: left;

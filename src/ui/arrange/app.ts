@@ -72,8 +72,8 @@ export interface ArrangeDeps {
   current(): NowRunning | null;
   /** The events in the graph now (for a live stream). */
   liveEvents(): readonly GraphEvent[];
-  /** Shows the Live source tab, ready to connect (with the stream's address filled in, when a link gave one). */
-  showLive(url?: string): void;
+  /** Shows the Live source tab, ready to connect (with the stream's address filled in, when a link gave one), or connects. */
+  showLive(url?: string, connect?: boolean): void;
   /** The run tools' view to show when a run opens. */
   showView(name: "large" | "handed" | "trend"): void;
 }
@@ -568,12 +568,15 @@ export class ArrangeApp {
     this.deps.showView("large");
   }
 
-  /** The run view on the current graph, with the Live tab ready to connect. */
-  openLiveView(stream?: string): void {
+  /**
+   * The run view on the current graph, with the Live tab ready to connect. It only connects by itself when the person
+   * chose that stream on the page; a link can come from anyone.
+   */
+  openLiveView(stream?: string, connect = false): void {
     this.open = "live";
     this.#runPage.show(null);
     this.show("runs");
-    this.deps.showLive(stream);
+    this.deps.showLive(stream, connect);
     this.deps.showView("large");
   }
 

@@ -7,19 +7,22 @@ objects back, links included. While it runs, [Resource Graph](https://resourcegr
 | --- | --- | --- |
 | `src/ResourceGraph.Arranging` | The attributes, the graph, the client and the JSON contract (version 3). No dependencies, net8.0 and net10.0 | Both sides |
 | `src/ResourceGraph.Arranging.Worker` | Runs arrangers in the background behind `/api/arrange`, net10.0 | The worker |
+| `src/ResourceGraph.Arranging.Postgres` | Saves the worker's runs in PostgreSQL, net10.0 with Npgsql | The worker |
 | `samples/CaseManagement.Contracts` | Specs and final classes for groups, users, case types and cases | Both sides |
 | `samples/CaseManagement.Worker` | A worker with four arrangers on a strict API in memory | |
 | `samples/CaseManagement.Demo` | What a test project does | |
 | `tests/ResourceGraph.Arranging.Tests` | The client and the worker together, over HTTP | |
 
-Try it, from this folder, in two terminals:
+Try it, from the repository's main folder, in two terminals. The first also starts a local PostgreSQL, so Docker Desktop
+must be running:
 
 ```
-dotnet run --project samples/CaseManagement.Worker
-dotnet run --project samples/CaseManagement.Demo -- --cases 200 --wait
+npm run worker
+dotnet run --project dotnet/samples/CaseManagement.Demo -- --cases 200 --wait
 ```
 
-Open the link the demo prints and press **Connect**. The browser may ask whether the site may reach this computer.
+Open the link the demo prints and press **Connect**. The browser may ask whether the site may reach this computer. Later,
+**Runs → Saved by a worker → Show runs** on the site lists every run the worker kept.
 
 ## 1. The classes both sides share
 
@@ -107,11 +110,35 @@ app.MapArranging();
   uses stays. In `DeleteAsync` the final object has only the values `[ArrangeSets]` marks, without the secrets.
 - A delete should succeed when the resource is already gone, so a destroy can be sent again.
 
+## Saving the runs in PostgreSQL
+
+```csharp
+builder.Services.AddArranging().Add<UserArranger>().SaveInPostgres(address);   // postgres://… or a connection string
+```
+
+The sample worker does this when `ARRANGE_DATABASE_URL` is set; without it (plain `dotnet run`) runs stay in memory.
+`npm run worker` uses the PostgreSQL in [`compose.yaml`](../compose.yaml), on `127.0.0.1:55447`. The tables are in the
+schema `arrange` and are made at the first start: `runs` (with the whole request), `run_resources` and `run_events`.
+
+- **After a restart** every run is still there: the result, the events for the live view, and `DELETE` by run id.
+- **On record before it is made.** A resource is saved before the arranger is called and again right after. So when the
+  worker dies, you still know what was made, and what *may* have been made (the calls in flight at that moment).
+- **A run the worker stopped in is not continued.** It is marked as failed at the next start, because its caller and its
+  passwords are gone. Destroy it by its id and arrange again. A call that was in flight has no id on record, so a destroy
+  cannot reach it: look for the run's tag in the test environment.
+- **No database, nothing new.** When a save fails, the worker makes nothing more, and refuses new runs with a 503. What
+  was just made is still handed over, and saved as soon as it can be.
+- **Passwords are never saved.** They are only in memory, until the caller collects them.
+- **One worker per database.** A second one does not start, because each would end the other's runs. That uses a lock
+  on one open connection, so give it a direct address, not a transaction pooler.
+- Nothing is deleted by itself. To clean up: `delete from arrange.runs where created_at < now() - interval '90 days'`.
+
 ## The API
 
 | Call | What |
 | --- | --- |
 | `POST /api/arrange` | An arrange or destroy request. Checked completely first (400 with the reasons), then 202 with `runId`, `claim`, `events` and `watch`. A `requestId` that was already used gets 409 |
+| `GET /api/arrange?limit=50` | The newest runs: name, action, status, times and counts. The site reads this too |
 | `GET /api/arrange/{id}?wait=20` | The result so far, without secrets; waits up to 30 seconds for the end |
 | `POST /api/arrange/{id}/claim` | The result with its secrets, **once**, with the claim in the `X-Arrange-Claim` header |
 | `DELETE /api/arrange/{id}` | Destroys what that run made |
@@ -125,13 +152,11 @@ The JSON is contract version 3: [request](../public/schemas/arrange-request.v3.j
 
 - The worker makes passwords; a request never has one. A spec property named like a secret is refused.
 - They are returned once, only to the caller that holds the claim. They are not in the events, the live view,
-  `GET /api/arrange/{id}` or the worker's log; an error text that quotes one is cleaned.
+  `GET /api/arrange/{id}`, the database or the worker's log; an error text that quotes one is cleaned.
 - There is no sign-in yet, so the worker answers **only this computer**. `AllowRemoteCallers` turns that off; use it only
   with `app.MapArranging().RequireAuthorization()` and https.
 
 ## Not there yet
 
-- Runs are kept in memory: when the worker restarts it forgets them. What they made stays in the test environment, and
-  a caller that still has its `Arranged` object can destroy it (that sends the resources, not the run id).
 - Calling a worker on another computer (needs keys), and sharing things between test runs.
 - A published NuGet package: for now, reference the project.

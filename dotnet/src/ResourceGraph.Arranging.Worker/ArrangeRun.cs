@@ -11,16 +11,23 @@ internal sealed class RunItem
 {
     public required string Key { get; init; }
     public required string Kind { get; init; }
-    public required ArrangerEntry Arranger { get; init; }
+    /// <summary>Null only in a run that was read back from the store: that one never runs again.</summary>
+    public ArrangerEntry? Arranger { get; init; }
     public IReadOnlyList<string> Needs { get; init; } = [];
     /// <summary>What was asked for (arrange).</summary>
     public JsonObject? Spec { get; init; }
-    /// <summary>The final object with the values the arranger set: the result of an arrange, the input of a destroy.</summary>
+    /// <summary>The final object with the values the arranger set, secrets included until the result is collected.</summary>
     public object? Final { get; set; }
+    /// <summary>The values the arranger set, without secrets: what is shown, saved and used to destroy it.</summary>
+    public JsonObject? Set { get; set; }
     public string? Name { get; set; }
     public string? ExternalId { get; set; }
+    /// <summary>The arranger was called.</summary>
+    public bool Started { get; set; }
     public ResourceStatus? Status { get; set; }
     public string? Error { get; set; }
+
+    public SavedResource Saved() => new(Key, Kind, Needs, Name, ExternalId, Set, Started, Status, Error);
 }
 
 /// <summary>A run in the worker's memory: its items, its events for the live view, and its result.</summary>
@@ -37,36 +44,71 @@ internal sealed class ArrangeRun
     private byte[]? _claimHash;
     private bool _ended;
 
-    public ArrangeRun(WireRequest request, IReadOnlyList<RunItem> items)
+    private readonly IRunStore? _store;
+    private readonly SemaphoreSlim _saving = new(1, 1);
+    private Dictionary<string, SavedResource> _unsaved = [];
+    private int _savedEvents;
+    private RunStatus _savedStatus = RunStatus.Queued;
+
+    public ArrangeRun(WireRequest request, IReadOnlyList<RunItem> items, IRunStore? store = null)
     {
-        (Request, Items) = (request, items);
+        (Request, Items, _store) = (request, items, store);
         ByKey = items.ToDictionary(i => i.Key);
+        Id = Guid.NewGuid().ToString("N");
+        CreatedAt = Now();
         Claim = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
         _claimHash = Hash(Claim);
     }
 
-    public string Id { get; } = Guid.NewGuid().ToString("N");
+    /// <summary>A run as it was saved. Its secrets are gone, so there is nothing to claim.</summary>
+    public ArrangeRun(SavedHistory saved, IRunStore store)
+    {
+        (Request, _store, Id, Status) = (saved.Run.Request, store, saved.Run.Id, saved.Run.Status);
+        (CreatedAt, StartedAt, EndedAt) = (saved.Run.CreatedAt, saved.Run.StartedAt, saved.Run.EndedAt);
+        Items = [.. saved.Resources.Select(r => new RunItem { Key = r.Key, Kind = r.Kind, Needs = r.Needs, Name = r.Name, ExternalId = r.ExternalId, Set = r.Set, Started = r.Started, Status = r.Status, Error = r.Error })];
+        ByKey = Items.ToDictionary(i => i.Key);
+        Restored = true;
+        _events.AddRange(saved.Events);
+        (_savedEvents, _savedStatus) = (_events.Count, Status);
+        if (Status is RunStatus.Queued or RunStatus.Running) return;
+        _ended = true;
+        _finished.SetResult();
+    }
+
+    public string Id { get; }
     public WireRequest Request { get; }
     public IReadOnlyList<RunItem> Items { get; }
     public IReadOnlyDictionary<string, RunItem> ByKey { get; }
     /// <summary>Given to the caller in the answer to its request; the run itself only compares the hash.</summary>
-    public string Claim { get; }
+    public string Claim { get; } = "";
+    public bool Restored { get; }
     public RunStatus Status { get; private set; } = RunStatus.Queued;
+    public DateTimeOffset CreatedAt { get; }
     public DateTimeOffset? StartedAt { get; private set; }
     public DateTimeOffset? EndedAt { get; private set; }
     public bool Destroying => Request.Action == ArrangeAction.Destroy;
+    /// <summary>The run ended and, when there is a store, was saved.</summary>
     public Task Finished => _finished.Task;
+
+    public SavedRun Saved() => new(Id, Request, Status, CreatedAt, StartedAt, EndedAt);
+
+    public RunSummary Summary() => new(Id, Request.RequestId, Request.Name, Request.Action, Status, Request.Environment, CreatedAt, StartedAt, EndedAt, Items.Count, Items.Count(i => i.Status is ResourceStatus.Failed or ResourceStatus.Skipped));
 
     public void Start()
     {
-        StartedAt = DateTimeOffset.UtcNow;
+        StartedAt = Now();
         Status = RunStatus.Running;
     }
 
+    /// <summary>No more happens in this run. <see cref="Finished"/> follows with <see cref="Complete"/>.</summary>
     public void Finish()
     {
+        EndedAt = Now();
         Status = Items.Any(i => i.Status is not (ResourceStatus.Created or ResourceStatus.Deleted)) ? RunStatus.Failed : Destroying ? RunStatus.Destroyed : RunStatus.Ready;
-        EndedAt = DateTimeOffset.UtcNow;
+    }
+
+    public void Complete()
+    {
         lock (_lock)
         {
             _ended = true;
@@ -75,16 +117,64 @@ internal sealed class ArrangeRun
         _finished.TrySetResult();
     }
 
+    /// <summary>Puts the item's state, as it is now, in the next save.</summary>
+    public void Touch(RunItem item)
+    {
+        if (_store is null) return;
+        var saved = item.Saved();
+        lock (_lock) _unsaved[item.Key] = saved;
+    }
+
+    /// <summary>
+    /// Saves everything that happened up to now. Calls at the same time share one write. When it fails, what it would
+    /// have saved goes along with the next one.
+    /// </summary>
+    public async Task SaveAsync(CancellationToken ct = default)
+    {
+        if (_store is null) return;
+        await _saving.WaitAsync(ct);
+        try
+        {
+            Dictionary<string, SavedResource> changed;
+            string[] events;
+            SavedRun run;
+            lock (_lock)
+            {
+                if (_unsaved.Count == 0 && _events.Count == _savedEvents && Status == _savedStatus) return;
+                (changed, _unsaved) = (_unsaved, []);
+                events = [.. _events.Skip(_savedEvents)];
+                run = Saved();
+            }
+            try
+            {
+                await _store.SaveAsync(run, [.. changed.Values], _savedEvents, events, ct);
+                _savedEvents += events.Length;
+                _savedStatus = run.Status;
+            }
+            catch
+            {
+                lock (_lock)
+                    foreach (var (key, item) in changed) _unsaved.TryAdd(key, item);
+                throw;
+            }
+        }
+        finally
+        {
+            _saving.Release();
+        }
+    }
+
     /// <summary>A value that must never leave the run except in the claimed result.</summary>
     public void Secret(string value)
     {
         if (value.Length >= 4) _secrets.TryAdd(value, 0);
     }
 
-    /// <summary>Error texts come from anywhere, so a secret in one is blanked out.</summary>
+    /// <summary>Error texts come from anywhere, so a secret in one is blanked out (and what a database cannot hold).</summary>
     public string Clean(string text)
     {
         foreach (var secret in _secrets.Keys) text = text.Replace(secret, "•••", StringComparison.Ordinal);
+        text = text.Replace("\0", "", StringComparison.Ordinal);
         return text.Length > 500 ? text[..500] : text;
     }
 
@@ -103,12 +193,13 @@ internal sealed class ArrangeRun
             // While it runs, only what is settled.
             .. Items.Where(i => i.Status is not null).Select(i =>
             {
-                var made = i.Status == ResourceStatus.Created && i.Final is not null;
-                var secrets = made && includeSecrets ? i.Arranger.Map.Sets.Where(s => s.Secret).Select(s => s.JsonName).ToList() : [];
+                var made = i.Status == ResourceStatus.Created;
+                var map = made && includeSecrets && i.Final is not null ? i.Arranger?.Map : null;
+                var secrets = map?.Sets.Where(s => s.Secret).Select(s => s.JsonName).ToList() ?? [];
                 return new WireResultResource
                 {
                     Key = i.Key, Kind = i.Kind, Status = i.Status!.Value, Needs = i.Needs.Count > 0 ? i.Needs : null, Name = i.Name, ExternalId = i.ExternalId, Error = i.Error,
-                    Set = made ? i.Arranger.Map.ReadSet(i.Final!, includeSecrets) : null,
+                    Set = map is not null ? map.ReadSet(i.Final!, includeSecrets: true) : made ? i.Set : null,
                     Secrets = secrets.Count > 0 ? secrets : null,
                 };
             }),
@@ -123,7 +214,7 @@ internal sealed class ArrangeRun
             if (_claimHash is null || claim is null || !CryptographicOperations.FixedTimeEquals(_claimHash, Hash(claim))) return null;
             _claimHash = null;
             var result = Result(includeSecrets: true);
-            foreach (var item in Items.Where(i => i.Final is not null)) item.Final = item.Arranger.Map.FromSet(item.Arranger.Map.ReadSet(item.Final!, includeSecrets: false));
+            foreach (var item in Items) item.Final = null;
             return result;
         }
     }
@@ -175,6 +266,9 @@ internal sealed class ArrangeRun
         _changed = new(TaskCreationOptions.RunContinuationsAsynchronously);
         changed.TrySetResult();
     }
+
+    /// <summary>In whole milliseconds, so a saved run reads back exactly the same.</summary>
+    private static DateTimeOffset Now() => DateTimeOffset.FromUnixTimeMilliseconds(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
 
     private static byte[] Hash(string value) => SHA256.HashData(Encoding.UTF8.GetBytes(value));
 }

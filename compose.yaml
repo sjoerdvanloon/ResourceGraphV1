@@ -1,0 +1,19 @@
+# Local PostgreSQL for the C# worker's runs (dotnet/README.md). `npm run worker` and `npm run check:dotnet` start it.
+# Only this computer can reach it, and it holds no passwords, so its own password is an example, not a secret.
+name: resourcegraph
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: resourcegraph
+      POSTGRES_USER: resourcegraph
+      POSTGRES_PASSWORD: resourcegraph-local
+    ports: ["127.0.0.1:55447:5432"]
+    volumes: ["resourcegraph-db:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U resourcegraph -d resourcegraph"]
+      interval: 1s
+      timeout: 3s
+      retries: 30
+volumes:
+  resourcegraph-db:

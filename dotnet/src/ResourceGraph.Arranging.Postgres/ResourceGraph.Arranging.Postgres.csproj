@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <IsPackable>true</IsPackable>
+    <Description>Keeps the runs of a ResourceGraph.Arranging worker in PostgreSQL.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Npgsql" Version="10.0.*" />
+    <ProjectReference Include="../ResourceGraph.Arranging.Worker/ResourceGraph.Arranging.Worker.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="ResourceGraph.Arranging.Tests" />
+  </ItemGroup>
+
+</Project>
