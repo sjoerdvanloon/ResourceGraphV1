@@ -23,6 +23,7 @@ import { flakySteps, suggestions, type FlakyStep, type RecordedRun, type Suggest
 import { actionOf, DESTROY_PREFIX, eventsFromResult } from "../../core/arrange/requests.ts";
 import { emptyEnv, SimEnvironment, simulateArrangement, type EnvState } from "../../core/arrange/simulate.ts";
 import { MemoryArrangeStore, type ArrangeStore } from "../../core/arrange/store.ts";
+import { eventsFromTypedResult, isTyped, parseTypedRequest, parseTypedResult, simulateTyped, typedDestroyPlan, type TypedRequest } from "../../core/arrange/typed.ts";
 import type { GraphEvent, ResourceState } from "../../core/events.ts";
 import { makeRun, parseRunFile, type RunMeta, type RunStore, type StoredRun } from "../../core/runs.ts";
 import { IndexedDbArrangeStore } from "../arrange-store-idb.ts";
@@ -71,8 +72,8 @@ export interface ArrangeDeps {
   current(): NowRunning | null;
   /** The events in the graph now (for a live stream). */
   liveEvents(): readonly GraphEvent[];
-  /** Shows the Live source tab, ready to connect. */
-  showLive(): void;
+  /** Shows the Live source tab, ready to connect (with the stream's address filled in, when a link gave one). */
+  showLive(url?: string): void;
   /** The run tools' view to show when a run opens. */
   showView(name: "large" | "handed" | "trend"): void;
 }
@@ -197,7 +198,9 @@ export class ArrangeApp {
 
   /** Loads arrangements, blocks and runs; makes the simulated history on a first visit. */
   async start(): Promise<void> {
-    this.show(pageFromHash()?.page ?? "runs", false);
+    // Read once: showing a page rewrites the address.
+    const { page = "runs", run, stream } = pageFromHash() ?? {};
+    this.show(page, false);
     const { arrangements, blocks } = await this.store.load();
     this.state.arrangements = arrangements;
     this.state.blocks = blocks;
@@ -216,8 +219,7 @@ export class ArrangeApp {
       this.#env = { ...emptyEnv(), pipeline: last + 1 };
       this.#saveEnv();
     }
-    const run = pageFromHash()?.run;
-    if (run) await (run === "live" ? Promise.resolve(this.openLiveView()) : this.openRunView(run, false));
+    if (run) await (run === "live" ? Promise.resolve(this.openLiveView(stream)) : this.openRunView(run, false));
     else this.render();
     void this.refreshSuggestions();
   }
@@ -225,7 +227,7 @@ export class ArrangeApp {
   #fromHash(): void {
     const h = pageFromHash();
     if (!h) return;
-    if (h.page === "runs" && h.run && h.run !== this.open) void (h.run === "live" ? this.openLiveView() : this.openRunView(h.run, false));
+    if (h.page === "runs" && h.run && h.run !== this.open) void (h.run === "live" ? this.openLiveView(h.stream) : this.openRunView(h.run, false));
     else if (h.page === "runs" && !h.run) this.closeRun();
     else if (h.page !== this.page) this.show(h.page, false);
   }
@@ -476,6 +478,7 @@ export class ArrangeApp {
     } catch {
       json = undefined;
     }
+    if (isTyped(json)) return this.#openTyped(json, file.name);
     const format = (json as { format?: unknown } | null | undefined)?.format;
     if (format === "resourcegraph.arrange-request") {
       const parsed = parseArrangeRequest(json);
@@ -505,6 +508,33 @@ export class ArrangeApp {
       if (info?.event === "run.info" && (info.action || info.arrangement)) run.scenario = `${info.action === "destroy" ? DESTROY_PREFIX : ARRANGE_PREFIX}${info.arrangement ?? ""}`;
     }
     await this.#saveAndOpen(run);
+  }
+
+  /** A typed graph (contract version 3): a request plays against the simulated API, a result shows what the worker did. */
+  async #openTyped(json: unknown, fileName: string): Promise<void> {
+    if ((json as { format: string }).format === "resourcegraph.arrange-result") {
+      const parsed = parseTypedResult(json);
+      if (!parsed.ok) return this.#say(`"${fileName}": ${parsed.error}`);
+      const { result } = parsed;
+      const run = makeRun({ name: `${result.name ?? "Typed graph"} · result ${result.requestId}`, source: "recorded", events: eventsFromTypedResult(result), scenario: result.action === "destroy" ? DESTROY_PREFIX : ARRANGE_PREFIX });
+      return this.#saveAndOpen(run, Boolean(result.events?.length));
+    }
+    const parsed = parseTypedRequest(json);
+    if (!parsed.ok) return this.#say(`"${fileName}" is not a valid request: ${parsed.errors.join(" ")}`);
+    await this.#receiveTyped(parsed.request);
+  }
+
+  async #receiveTyped(request: TypedRequest): Promise<void> {
+    const seed = Math.floor(Math.random() * 1_000_000) + 1;
+    const target = request.target;
+    if (request.action === "destroy" && target) {
+      if ("runId" in target) return this.#destroy({ format: request.format, version: 2, action: "destroy", requestId: request.requestId, target, scope: request.scope, environment: request.environment });
+      const name = `${request.name ?? `Destroy ${target.resources.length} resources`} · request ${request.requestId}`;
+      const sim = simulateDestroy(typedDestroyPlan(target.resources), { seed, retries: request.options?.retries ?? 1, concurrency: request.options?.concurrency, request: request.requestId, name });
+      return this.#saveAndOpen(makeRun({ name, source: "simulated", events: sim.events, scenario: DESTROY_PREFIX }));
+    }
+    const name = `${request.name ?? "Typed graph"} · request ${request.requestId}`;
+    await this.#saveAndOpen(makeRun({ name, source: "simulated", events: simulateTyped(request, { seed, name }), scenario: ARRANGE_PREFIX }));
   }
 
   async #saveAndOpen(run: StoredRun, play = true): Promise<void> {
@@ -539,11 +569,11 @@ export class ArrangeApp {
   }
 
   /** The run view on the current graph, with the Live tab ready to connect. */
-  openLiveView(): void {
+  openLiveView(stream?: string): void {
     this.open = "live";
     this.#runPage.show(null);
     this.show("runs");
-    this.deps.showLive();
+    this.deps.showLive(stream);
     this.deps.showView("large");
   }
 
@@ -611,9 +641,16 @@ function readEnv(): EnvState {
   return emptyEnv();
 }
 
-/** `#runs`, `#runs/<run id>`, `#runs/live`, or an authoring page (`#blueprint`). */
-function pageFromHash(): { page: PageName; run?: string } | undefined {
-  const [name, run] = location.hash.slice(1).split("/");
+/**
+ * `#runs`, `#runs/<run id>`, `#runs/live`, `#runs/live/<stream address>` (a worker's link: it fills the address in, the
+ * person still presses Connect), or an authoring page (`#blueprint`).
+ */
+function pageFromHash(): { page: PageName; run?: string; stream?: string } | undefined {
+  const [name, run, stream] = location.hash.slice(1).split("/");
   if (!PAGES.some((p) => p.value === name)) return undefined;
-  return { page: name as PageName, run: name === "runs" && run ? decodeURIComponent(run) : undefined };
+  try {
+    return { page: name as PageName, run: name === "runs" && run ? decodeURIComponent(run) : undefined, stream: run === "live" && stream ? decodeURIComponent(stream) : undefined };
+  } catch {
+    return { page: name as PageName };
+  }
 }

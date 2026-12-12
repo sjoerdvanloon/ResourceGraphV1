@@ -1,0 +1,137 @@
+# Arranging with typed C# classes
+
+A test project describes what it needs as typed specs, a worker makes it, and the test project gets complete final
+objects back, links included. While it runs, [Resource Graph](https://resourcegraph.sjoerdvanloon.nl) shows it live.
+
+| Project | What | Who uses it |
+| --- | --- | --- |
+| `src/ResourceGraph.Arranging` | The attributes, the graph, the client and the JSON contract (version 3). No dependencies, net8.0 and net10.0 | Both sides |
+| `src/ResourceGraph.Arranging.Worker` | Runs arrangers in the background behind `/api/arrange`, net10.0 | The worker |
+| `samples/CaseManagement.Contracts` | Specs and final classes for groups, users, case types and cases | Both sides |
+| `samples/CaseManagement.Worker` | A worker with four arrangers on a strict API in memory | |
+| `samples/CaseManagement.Demo` | What a test project does | |
+| `tests/ResourceGraph.Arranging.Tests` | The client and the worker together, over HTTP | |
+
+Try it, from this folder, in two terminals:
+
+```
+dotnet run --project samples/CaseManagement.Worker
+dotnet run --project samples/CaseManagement.Demo -- --cases 200 --wait
+```
+
+Open the link the demo prints and press **Connect**. The browser may ask whether the site may reach this computer.
+
+## 1. The classes both sides share
+
+```csharp
+[ArrangeKind("user")]
+public sealed class UserSpec : ISpecResource<FinalUser>, IUser
+{
+    public string? Name { get; init; }                 // left out: the arranger picks one
+    public bool Active { get; init; } = true;
+    public OutOfOffice? OutOfOffice { get; init; }     // a plain value, sent inside the user
+    public List<Ref<FinalUserGroup>> UserGroups { get; init; } = [];   // links to other resources
+}
+
+public sealed class FinalUser : IFinalResource, IUser
+{
+    [ArrangeSets(Id = true)] public Guid UserId { get; set; }          // filled by the arranger
+    [ArrangeSets] public string Name { get; set; } = "";
+    [ArrangeSets(Secret = true)] public string Password { get; set; } = "";
+
+    public bool Active { get; set; }                   // copied from the spec
+    public OutOfOffice? OutOfOffice { get; set; }
+    public FinalUserGroup[] UserGroups { get; set; } = [];             // the real final groups
+}
+```
+
+Every property of a final class is filled in exactly one way:
+
+- **`[ArrangeSets]`**: the arranger sets it and the worker sends it back. One property is the id (`Id = true`): it is how
+  a destroy finds the resource again. `Secret = true` is for a password or a token (see "Secrets").
+- **The same name in the spec**: copied, without going over the wire twice.
+- **A `Ref` or a list of them in the spec**: linked to the final object of that resource.
+- **`[ArrangeLinkedFrom(typeof(UserSpec), nameof(UserSpec.UserGroups))]`**: the other side of a link, such as
+  `FinalUserGroup.Members`.
+
+A property that fits none of these, has another type than in the spec, or is a field (only properties are read) is
+reported with a sentence when the class is first used.
+
+## 2. In the test project
+
+```csharp
+var graph = new ArrangeGraph();
+var support = graph.Add("support", new UserGroupSpec { Name = "Support" });
+var anna = graph.Add("anna", new UserSpec { UserGroups = { support } });
+
+var arranger = new ArrangeClient(http, new ArrangeClientOptions("test-03", new ArrangeScope(Pipeline: "482")));
+var arranged = (await arranger.ArrangeAsync(graph, "Leave request")).EnsureReady();
+
+FinalUser user = arranged.Get(anna);     // user.UserId, user.Name, user.Password
+// user.UserGroups[0] is the same object as arranged.Get(support)
+
+await arranger.DestroyAsync(arranged);
+```
+
+Without `EnsureReady()` a run that partly failed is still usable: `arranged.Errors` says what went wrong, `Get` throws
+for what was not made, and `DestroyAsync` removes what was.
+
+## 3. In the worker
+
+```csharp
+public sealed class UserArranger(ICaseApi api) : IArranger<UserSpec, FinalUser>
+{
+    public async Task<FinalUser> CreateAsync(UserSpec spec, ArrangeContext context)
+    {
+        var name = context.UniqueName(spec.Name);      // "anna-c80c3d": unique per run
+        var password = context.NewPassword();
+        var groups = spec.UserGroups.Select(g => context.Get(g).GroupId).ToList();   // already made
+        var id = await api.CreateUser(name, password, spec.Active, groups);
+        return new() { UserId = id, Name = name, Password = password };              // only what [ArrangeSets] marks
+    }
+
+    public Task DeleteAsync(FinalUser user, ArrangeContext context) => api.Delete(user.UserId.ToString());
+}
+```
+
+```csharp
+builder.Services.AddArranging().Add<UserGroupArranger>().Add<UserArranger>();
+app.MapArranging();
+```
+
+- A resource is made as soon as everything it links to is there, as many at once as `Concurrency` allows.
+- **Only `ArrangeRetryException` is retried.** Throw it when the API certainly did nothing (a 503, a 429). After a
+  timeout the user may exist already, and a retry would make a second one.
+- When something fails, what needs it is skipped and the rest goes on.
+- A destroy goes the other way round: first what uses a resource, then the resource. When a delete fails, what it still
+  uses stays. In `DeleteAsync` the final object has only the values `[ArrangeSets]` marks, without the secrets.
+- A delete should succeed when the resource is already gone, so a destroy can be sent again.
+
+## The API
+
+| Call | What |
+| --- | --- |
+| `POST /api/arrange` | An arrange or destroy request. Checked completely first (400 with the reasons), then 202 with `runId`, `claim`, `events` and `watch`. A `requestId` that was already used gets 409 |
+| `GET /api/arrange/{id}?wait=20` | The result so far, without secrets; waits up to 30 seconds for the end |
+| `POST /api/arrange/{id}/claim` | The result with its secrets, **once**, with the claim in the `X-Arrange-Claim` header |
+| `DELETE /api/arrange/{id}` | Destroys what that run made |
+| `GET /api/arrange/{id}/events` | The events as they happen (server-sent events), which the site reads |
+
+The JSON is contract version 3: [request](../public/schemas/arrange-request.v3.json),
+[result](../public/schemas/arrange-result.v3.json). Both the C# tests and the site's tests read
+`tests/fixtures/typed-request.v3.json`, so the two cannot drift apart.
+
+## Secrets
+
+- The worker makes passwords; a request never has one. A spec property named like a secret is refused.
+- They are returned once, only to the caller that holds the claim. They are not in the events, the live view,
+  `GET /api/arrange/{id}` or the worker's log; an error text that quotes one is cleaned.
+- There is no sign-in yet, so the worker answers **only this computer**. `AllowRemoteCallers` turns that off; use it only
+  with `app.MapArranging().RequireAuthorization()` and https.
+
+## Not there yet
+
+- Runs are kept in memory: when the worker restarts it forgets them. What they made stays in the test environment, and
+  a caller that still has its `Arranged` object can destroy it (that sends the resources, not the run id).
+- Calling a worker on another computer (needs keys), and sharing things between test runs.
+- A published NuGet package: for now, reference the project.

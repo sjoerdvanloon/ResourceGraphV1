@@ -6,3 +6,6 @@ dist/
 *.log
 .DS_Store
 .claude/worktrees/
+# .NET build output
+bin/
+obj/

@@ -5,6 +5,8 @@ pipeline sends what its tests need: users, groups and teams, case types with per
 **arranges or destroys** it in the background, and **shows it happening**: the calls in flight, the graph building up
 or coming down, each resource's state, retries and failures, and at the end the final names and ids it handed over.
 
+- A calling system in **C#** sends typed classes and gets its final objects back, ids, names and passwords filled in:
+  contract version 3, with a client package and a worker in [`dotnet/`](dotnet/README.md).
 - A **request** (contract version 2) says `arrange` (with the graph as an arrangement) or `destroy` (an earlier run's
   id, or a graph of resources with their external ids). Version 1 requests are still read, as arrange.
 - An **arrange run** makes or finds everything in waves (by dependency depth): pending, in progress, done or failed.
@@ -47,14 +49,16 @@ concurrent calls. The prototype repository is unchanged; no code was copied over
 
 ## Ways in
 
-The site is static for now, so requests come in three ways (the "Later: running as a service" plan in AGENTS.md takes
-them over HTTP):
+The site is static, so requests come in three ways. The [C# worker](dotnet/README.md) does take them over HTTP, on your
+own computer, and the site shows its runs through Live:
 
 - **Simulate a request** (Runs): pick one of the example graphs and send it as an arrange request, as a test pipeline
   would. It runs against a simulated test API with made-up names and plays in real time. Then "Destroy this run".
 - **Open a file** (Runs): an arrange or destroy request (received and run straight away), a result (with or without
   its events), a saved run, or an NDJSON event log from the runner.
-- **Live** (Runs, or the Live tab of a run): the runner streams its events over server-sent events or a WebSocket.
+- **Live** (Runs, or the Live tab of a run): the runner or the C# worker streams its events over server-sent events or a
+  WebSocket. A link `#runs/live/<encoded address>` fills the address in (the C# client prints one); you still press
+  Connect yourself.
 
 In a run, the side panel has **Playback** (play, pause, scrub, ×0.25 to ×100, another event log), **Live** and, for
 developers, **Script**: the generic scenario simulator below.
@@ -257,6 +261,32 @@ reporter`). So arrange runs at the same time in one test environment never make 
 | --- | --- | --- |
 | `arrange.item` (**v2**) | `key`, `node`, `kind`, `name`, `externalId`?, `action` (`created`, `reused`, `failed`, `deleted`), `via`? (`lookup`, `skip`) | One item of an arrange run is settled, with its final name and external id; a skipped item has no call, so this is the only trace of it |
 
+## Typed graphs from C#, version 3
+
+For a calling system with classes of its own. Version 2 describes a *blueprint* (so many of this, named like that);
+version 3 is the finished graph: one entry per resource, with the caller's own class as `spec`. Version 2 stays for
+blueprints and the JavaScript runner. The C# side, with examples, is in [dotnet/README.md](dotnet/README.md); the JSON
+is for any language: [request](public/schemas/arrange-request.v3.json), [result](public/schemas/arrange-result.v3.json),
+checked in `src/core/arrange/typed.ts`.
+
+```json
+{ "format": "resourcegraph.arrange-request", "version": 3, "action": "arrange",
+  "requestId": "req-typed-1", "environment": "test-03", "scope": { "pipeline": "482" },
+  "graph": { "resources": [
+    { "key": "support", "kind": "userGroup", "spec": { "name": "Support" } },
+    { "key": "anna", "kind": "user", "needs": ["support"],
+      "spec": { "active": true, "userGroups": [{ "$ref": "support" }] } } ] } }
+```
+
+- A link is `{ "$ref": "<key>" }` anywhere in a `spec`; every linked key is in `needs` too.
+- The result has per resource its `status` (`created`, `deleted`, `failed`, `skipped`), `name`, `externalId` and `set`: only
+  the values the arranger decided. The caller already has the rest.
+- A password or token is in `secrets`, only in the answer the caller collects with its claim. The site drops the values
+  when it opens a result file, so they never reach a saved run.
+- To destroy: `target` with the `runId`, or with the `resources` (`key`, `kind`, `needs`, `set`).
+
+The site opens both as files: a request runs simulated, a result shows what was handed over.
+
 ## Recording a real script
 
 [`recorder/recorder.ts`](recorder/recorder.ts) times the calls of a real script and writes the format above. It has no
@@ -391,31 +421,8 @@ handed over. Options: `library` (arrangements and blocks a `ref` can name), `kno
 the same pipeline, so "If it exists: skip" needs no call), `runId`, `previous` (for a destroy with `target.runId`: that
 run's result), and the recorder's `file`, `serve`, `write`, `now`. A destroy request calls each kind's `delete`.
 
-**C# outline.** The contract is JSON, so a .NET test project can do the same without this code: read the request and
-the exported library, plan with the same rules, call the API, write the events and the result.
-
-```csharp
-public interface IKindAdapter
-{
-    Task<string> Create(AdapterItem item);
-    Task<IReadOnlyList<string>>? CreateMany(IReadOnlyList<AdapterItem> items) => null;
-    Task<string?> FindByName(string name, AdapterItem item) => Task.FromResult<string?>(null);
-    Task Delete(string id, AdapterItem item) => Task.CompletedTask;
-}
-
-public record AdapterItem(string Key, string Node, string Kind, string Name, int Index,
-    IReadOnlyDictionary<string, string> Attrs, IReadOnlyList<(string Node, string Kind, string Name, string Id)> Needs);
-
-// 1. Expand the arrangement: per node `count` items, names from the pattern ({n}, {nn}, {nnn}, {parent}), plus
-//    "-<run tag>" for per-test items and "-<pipeline>" for shared ones (run tag: FNV-1a of the request id, base 36,
-//    6 characters: see runTag in src/core/arrange/blueprint.ts). Waves are dependency depth.
-// 2. Per wave (or per item with "Start per item"): FindByName for shared items, else Create (CreateMany in batches),
-//    with a SemaphoreSlim(concurrency) and the retries; write call.started / call.retried / call.succeeded /
-//    call.failed and one arrange.item per item with the Recorder class above.
-// 3. Write the ArrangeResult: status, resources (key, node, kind, name, externalId, action, handle, index) and errors.
-// 4. After the tests, Delete in reverse wave order what was created with cleanup "delete".
-```
-
+**From C#**: use the package and the worker in [`dotnet/`](dotnet/README.md), which work with typed classes instead of
+adapters per kind.
 
 ## Choices
 

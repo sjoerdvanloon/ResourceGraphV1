@@ -97,6 +97,8 @@ export interface ResultResource {
   index?: number;
   reuse: Reuse;
   cleanup: Cleanup;
+  /** Keys of the resources it needed: the order to destroy them in when no blueprint says it. */
+  needs?: string[];
 }
 
 export interface ArrangeResult {
@@ -227,6 +229,7 @@ const RESOURCE_SCHEMA = {
     index: { type: "integer", minimum: 0 },
     reuse: { enum: ["test", "suite", "pipeline"] },
     cleanup: { enum: ["keep", "delete"] },
+    needs: { type: "array", items: { type: "string" } },
   },
 } as const;
 
@@ -396,7 +399,9 @@ export function resultFromEvents(
   const errors: ArrangeResult["errors"] = [];
   const failedCalls = new Map<string, string>();
   const callOf = new Map<string, string[]>();
+  const needs = new Map<string, string[]>();
   for (const e of events) {
+    if (e.event === "edge.added" && e.kind === "depends") needs.set(e.from, [...(needs.get(e.from) ?? []), e.to]);
     if (e.event === "call.started") callOf.set(e.call, e.resources ?? (e.resource ? [e.resource] : []));
     else if (e.event === "call.failed") for (const k of callOf.get(e.call) ?? []) failedCalls.set(k, e.error ?? "failed");
   }
@@ -416,6 +421,8 @@ export function resultFromEvents(
       index: node && node.count > 1 ? index : undefined,
       reuse: node?.reuse ?? "test",
       cleanup: node?.cleanup ?? "delete",
+      // Only when no blueprint gives the order.
+      needs: node ? undefined : needs.get(e.key),
     };
     resources.push(r);
     if (e.action === "failed") errors.push({ key: e.key, node: e.node, message: `${e.name}: ${failedCalls.get(e.key) ?? (meta.action === "destroy" ? "it could not be deleted" : "it could not be made")}` });
@@ -452,7 +459,7 @@ export const DESTROY_LEVEL_BY_KIND: Readonly<Record<string, number>> = { Case: 3
 export function destroyTargetsFromResult(result: Pick<ArrangeResult, "resources">): DestroyResource[] {
   return result.resources
     .filter((r) => r.action === "created" && r.externalId)
-    .map((r) => ({ key: r.key, kind: r.kind, externalId: r.externalId!, name: r.name, node: r.node }));
+    .map((r) => ({ key: r.key, kind: r.kind, externalId: r.externalId!, name: r.name, node: r.node, needs: r.needs }));
 }
 
 /**

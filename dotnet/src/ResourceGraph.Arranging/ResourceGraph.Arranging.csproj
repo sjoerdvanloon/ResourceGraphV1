@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Shared by the caller (a test project) and the worker, so it also builds for .NET 8. No dependencies. -->
+  <PropertyGroup>
+    <TargetFramework />
+    <TargetFrameworks>net8.0;net10.0</TargetFrameworks>
+    <IsPackable>true</IsPackable>
+    <Description>Typed resource graphs: send specs, get back the values the arranger set, merged into final objects.</Description>
+  </PropertyGroup>
+
+</Project>

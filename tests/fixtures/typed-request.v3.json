@@ -1,0 +1,63 @@
+{
+  "format": "resourcegraph.arrange-request",
+  "version": 3,
+  "action": "arrange",
+  "requestId": "req-typed-1",
+  "name": "Leave request",
+  "scope": {
+    "pipeline": "482",
+    "test": "opens a leave request"
+  },
+  "environment": "test-03",
+  "options": {
+    "concurrency": 4,
+    "retries": 1
+  },
+  "graph": {
+    "resources": [
+      {
+        "key": "support",
+        "kind": "userGroup",
+        "spec": {
+          "name": "Support"
+        }
+      },
+      {
+        "key": "anna",
+        "kind": "user",
+        "needs": [
+          "support"
+        ],
+        "spec": {
+          "active": true,
+          "outOfOffice": {
+            "from": "2026-12-24",
+            "until": "2027-01-02",
+            "message": "Back in January"
+          },
+          "userGroups": [
+            {
+              "$ref": "support"
+            }
+          ]
+        }
+      },
+      {
+        "key": "bram",
+        "kind": "user",
+        "needs": [
+          "support"
+        ],
+        "spec": {
+          "name": "bram",
+          "active": false,
+          "userGroups": [
+            {
+              "$ref": "support"
+            }
+          ]
+        }
+      }
+    ]
+  }
+}
