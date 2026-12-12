@@ -1,6 +1,7 @@
 // The site around the run tools. Home is "Runs": the requests received (arrange or destroy), the one running now and
 // the ways in. Opening a run shows it live in main.ts's run tools (graph, steps, waterfall, timing) with a head, the
 // "Handed over" tab and the "Trend" tab. Authoring (arrangements, blueprint editor, insights) is "Later: authoring".
+import { parseRunsHash, runsHash } from "../../core/arrange/address.ts";
 import type { SjTabs } from "@sjoerdvanloon/ui";
 import { nameTag, resolve, type Arrangement, type Block } from "../../core/arrange/blueprint.ts";
 import {
@@ -54,6 +55,8 @@ export interface NowRunning {
   /** Still playing (a replay that has not reached its end) or a stream that is open. */
   playing: boolean;
   live: boolean;
+  /** A stream that sent nothing yet: how its connection is going. */
+  waiting?: string;
   resources: number;
   /** How many resources the whole run has (a replay knows; a stream does not). */
   total?: number;
@@ -100,6 +103,8 @@ export class ArrangeApp {
   page: PageName = "runs";
   /** The run open on the Runs page: a saved run's id, "live" for a stream, or null for the list. */
   open: string | null = null;
+  /** The stream a link or the worker's list gave the live view; it stays in the address, so a reload keeps it. */
+  #stream: string | undefined;
   #authoring: PageName = "arrangements";
   readonly #tabs = byId<SjTabs>("page-tabs");
   readonly #authTabs = byId<SjTabs>("authoring-tabs");
@@ -153,7 +158,7 @@ export class ArrangeApp {
     document.body.dataset.page = page;
     document.body.classList.toggle("run-open", runOpen);
     if (updateHash) {
-      const hash = page === "runs" ? (this.open ? `#runs/${encodeURIComponent(this.open)}` : "#runs") : `#${page}`;
+      const hash = page === "runs" ? runsHash(this.open, this.#stream) : `#${page}`;
       if (location.hash !== hash) history.replaceState(null, "", hash);
     }
     this.render();
@@ -227,7 +232,8 @@ export class ArrangeApp {
   #fromHash(): void {
     const h = pageFromHash();
     if (!h) return;
-    if (h.page === "runs" && h.run && h.run !== this.open) void (h.run === "live" ? this.openLiveView(h.stream) : this.openRunView(h.run, false));
+    const other = h.run !== this.open || (h.stream !== undefined && h.stream !== this.#stream);
+    if (h.page === "runs" && h.run && other) void (h.run === "live" ? this.openLiveView(h.stream) : this.openRunView(h.run, false));
     else if (h.page === "runs" && !h.run) this.closeRun();
     else if (h.page !== this.page) this.show(h.page, false);
   }
@@ -574,6 +580,7 @@ export class ArrangeApp {
    */
   openLiveView(stream?: string, connect = false): void {
     this.open = "live";
+    if (stream) this.#stream = stream;
     this.#runPage.show(null);
     this.show("runs");
     this.deps.showLive(stream, connect);
@@ -649,11 +656,7 @@ function readEnv(): EnvState {
  * person still presses Connect), or an authoring page (`#blueprint`).
  */
 function pageFromHash(): { page: PageName; run?: string; stream?: string } | undefined {
-  const [name, run, stream] = location.hash.slice(1).split("/");
+  const name = location.hash.slice(1).split("/", 1)[0];
   if (!PAGES.some((p) => p.value === name)) return undefined;
-  try {
-    return { page: name as PageName, run: name === "runs" && run ? decodeURIComponent(run) : undefined, stream: run === "live" && stream ? decodeURIComponent(stream) : undefined };
-  } catch {
-    return { page: name as PageName };
-  }
+  return { page: name as PageName, ...(name === "runs" ? parseRunsHash(location.hash.slice("#runs/".length)) : {}) };
 }

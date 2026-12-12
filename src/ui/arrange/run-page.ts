@@ -47,16 +47,17 @@ export class RunPage {
   }
 
   /** The run's status now: running while the run tools still play it or a stream is open. */
-  #state(): { status: RunStatus; progress: string } {
+  #state(): { status: RunStatus | null; progress: string } {
     const now = this.#app.deps.current();
     const mine = now && (this.#run ? now.runId === this.#run.id : now.live);
+    if (mine && now.waiting !== undefined) return { status: null, progress: now.waiting };
     if (mine && now.playing) {
       const settled = now.settled;
       const total = now.total ?? now.resources;
       const verb = now.action === "destroy" ? `${now.byState.deleted} deleted` : `${now.byState.done} done`;
       return { status: "running", progress: `${verb} · ${now.inFlight} call${now.inFlight === 1 ? "" : "s"} in flight · ${settled} of ${total} settled${now.byState.failed ? ` · ${now.byState.failed} failed` : ""}` };
     }
-    if (!this.#run) return { status: "done", progress: now?.live ? "Connected, waiting for events." : "Not connected." };
+    if (!this.#run) return { status: null, progress: "Not connected yet: press Connect." };
     return { status: runStatus(this.#run), progress: "" };
   }
 
@@ -100,8 +101,8 @@ export class RunPage {
       el(
         "p",
         { class: "run-head-status", attrs: { role: "status" } },
-        action ? badge(action === "destroy" ? "Destroy" : "Arrange", action === "destroy" ? "warning" : "info") : null,
-        badge(RUN_STATUS_LABELS[status], RUN_STATUS_TONES[status]),
+        action && status ? badge(action === "destroy" ? "Destroy" : "Arrange", action === "destroy" ? "warning" : "info") : null,
+        status ? badge(RUN_STATUS_LABELS[status], RUN_STATUS_TONES[status]) : null,
         progress ? el("span", { class: "hint", text: ` ${progress}` }) : null,
       ),
       ...(this.#status ? [el("p", { class: "hint ar-status", text: this.#status })] : []),
