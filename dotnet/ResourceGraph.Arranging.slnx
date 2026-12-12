@@ -5,6 +5,7 @@
     <Project Path="samples/CaseManagement.Worker/CaseManagement.Worker.csproj" />
   </Folder>
   <Folder Name="/src/">
+    <Project Path="src/ResourceGraph.Arranging.Postgres/ResourceGraph.Arranging.Postgres.csproj" />
     <Project Path="src/ResourceGraph.Arranging.Worker/ResourceGraph.Arranging.Worker.csproj" />
     <Project Path="src/ResourceGraph.Arranging/ResourceGraph.Arranging.csproj" />
   </Folder>

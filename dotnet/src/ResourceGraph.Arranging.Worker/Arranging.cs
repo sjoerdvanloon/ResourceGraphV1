@@ -20,7 +20,7 @@ public sealed class ArrangingOptions
     public TimeSpan RetryDelay { get; set; } = TimeSpan.FromMilliseconds(250);
     /// <summary>Runs at the same time; the rest wait in the queue.</summary>
     public int ParallelRuns { get; set; } = 4;
-    /// <summary>Finished runs kept in memory for the live view and for a destroy by run id.</summary>
+    /// <summary>Finished runs kept in memory. Older ones are forgotten, or read from the store when there is one.</summary>
     public int KeepRuns { get; set; } = 200;
     /// <summary>The site that may read the event streams from a browser.</summary>
     public string WatchOrigin { get; set; } = "https://resourcegraph.sjoerdvanloon.nl";
@@ -90,39 +90,42 @@ public static class ArrangingExtensions
             try { request = await JsonSerializer.DeserializeAsync<WireRequest>(http.Request.Body, ArrangeJson.Options, http.RequestAborted); }
             catch (JsonException error) { return Problem(400, $"The request is not valid JSON for this contract{(error.Path is { Length: > 1 } path ? $" (at {path})" : "")}."); }
             if (request is null) return Problem(400, "A request is one JSON object.");
-            if (queue.Add(request, out var run) is { } refused) return Problem(refused.Status, [.. refused.Errors]);
-            var events = $"{http.Request.Scheme}://{http.Request.Host}{http.Request.PathBase}/api/arrange/{run!.Id}/events";
-            return Json(new WireAccepted(run.Id, run.Status, run.Claim, events, $"{options.WatchOrigin}/#runs/live/{Uri.EscapeDataString(events)}"), 202);
+            return Accepted(http, options, await queue.AddAsync(request, http.RequestAborted));
+        });
+
+        group.MapGet("", async (HttpContext http, ArrangeQueue queue, int? limit) =>
+        {
+            AllowWatching(http, options);
+            return Json(new { runs = await queue.ListAsync(Math.Clamp(limit ?? 50, 1, 200), http.RequestAborted) });
         });
 
         group.MapGet("{id}", async (string id, int? wait, ArrangeQueue queue, HttpContext http) =>
         {
-            if (queue.Find(id) is not { } run) return Results.NotFound();
+            if (await queue.FindAsync(id, http.RequestAborted) is not { } run) return Results.NotFound();
             if (wait > 0) await Task.WhenAny(run.Finished, Task.Delay(TimeSpan.FromSeconds(Math.Min(wait.Value, 30)), http.RequestAborted));
             return Json(run.Result());
         });
 
-        group.MapPost("{id}/claim", (string id, HttpContext http, ArrangeQueue queue) =>
+        group.MapPost("{id}/claim", async (string id, HttpContext http, ArrangeQueue queue) =>
         {
-            if (queue.Find(id) is not { } run) return Results.NotFound();
+            if (await queue.FindAsync(id, http.RequestAborted) is not { } run) return Results.NotFound();
+            if (run.Restored) return Problem(409, "The worker no longer has the passwords of this run (they are never saved). Destroy the run and arrange again.");
             if (!run.Finished.IsCompleted) return Problem(409, "The run is not finished yet.");
             http.Response.Headers.CacheControl = "no-store";
             return run.TakeResult(http.Request.Headers[Wire.ClaimHeader]) is { } result ? Json(result) : Problem(409, "The claim is wrong, or the result was already collected.");
         });
 
-        group.MapDelete("{id}", (string id, ArrangeQueue queue, HttpContext http) =>
+        group.MapDelete("{id}", async (string id, ArrangeQueue queue, HttpContext http) =>
         {
-            if (queue.Find(id) is not { } run) return Results.NotFound();
+            if (await queue.FindAsync(id, http.RequestAborted) is not { } run) return Results.NotFound();
             var request = new WireRequest { Action = ArrangeAction.Destroy, RequestId = $"req-{Guid.NewGuid():N}", Name = Cut($"Destroy {run.Request.Name ?? run.Request.RequestId}"), Scope = run.Request.Scope, Environment = run.Request.Environment, Target = new WireTarget(RunId: id) };
-            if (queue.Add(request, out var destroy) is { } refused) return Problem(refused.Status, [.. refused.Errors]);
-            var events = $"{http.Request.Scheme}://{http.Request.Host}{http.Request.PathBase}/api/arrange/{destroy!.Id}/events";
-            return Json(new WireAccepted(destroy.Id, destroy.Status, destroy.Claim, events, $"{options.WatchOrigin}/#runs/live/{Uri.EscapeDataString(events)}"), 202);
+            return Accepted(http, options, await queue.AddAsync(request, http.RequestAborted));
         });
 
         group.MapGet("{id}/events", async (string id, HttpContext http, ArrangeQueue queue, IHostApplicationLifetime lifetime) =>
         {
             AllowWatching(http, options);
-            if (queue.Find(id) is not { } run)
+            if (await queue.FindAsync(id, http.RequestAborted) is not { } run)
             {
                 http.Response.StatusCode = 404;
                 return;
@@ -153,6 +156,14 @@ public static class ArrangingExtensions
         return group;
     }
 
+    private static IResult Accepted(HttpContext http, ArrangingOptions options, (ArrangeQueue.Refusal? Refused, ArrangeRun? Run) added)
+    {
+        if (added.Refused is { } refused) return Problem(refused.Status, [.. refused.Errors]);
+        var run = added.Run!;
+        var events = $"{http.Request.Scheme}://{http.Request.Host}{http.Request.PathBase}/api/arrange/{run.Id}/events";
+        return Json(new WireAccepted(run.Id, run.Status, run.Claim, events, $"{options.WatchOrigin}/#runs/live/{Uri.EscapeDataString(events)}"), 202);
+    }
+
     private static string Cut(string name) => name.Length > 120 ? name[..120] : name;
 
     private static bool IsLocal(HttpContext http)
@@ -163,7 +174,7 @@ public static class ArrangingExtensions
 
     private static bool IsLocalHost(string host) => host.Equals("localhost", StringComparison.OrdinalIgnoreCase) || IPAddress.TryParse(host.Trim('[', ']'), out var ip) && IPAddress.IsLoopback(ip);
 
-    /// <summary>Only the events are open to a browser page, and only to Resource Graph: they hold no secrets.</summary>
+    /// <summary>Only the events and the list of runs are open to a browser page, and only to Resource Graph: they hold no secrets.</summary>
     private static void AllowWatching(HttpContext http, ArrangingOptions options)
     {
         var origin = http.Request.Headers.Origin.ToString();
@@ -180,8 +191,8 @@ public static class ArrangingExtensions
     private static IResult Problem(int status, params string[] errors) => Json(new WireProblem(errors), status);
 }
 
-/// <summary>The runs: waiting, running and finished. In memory, so a restart forgets them (what they made stays).</summary>
-internal sealed class ArrangeQueue(ArrangerRegistry registry, ArrangeRunner runner, ArrangingOptions options, ILogger<ArrangeQueue> log) : BackgroundService
+/// <summary>The runs: waiting, running and finished. Without a store a restart forgets them (what they made stays).</summary>
+internal sealed class ArrangeQueue(ArrangerRegistry registry, ArrangeRunner runner, ArrangingOptions options, ILogger<ArrangeQueue> log, IRunStore? store = null) : BackgroundService
 {
     private readonly Channel<ArrangeRun> _waiting = Channel.CreateUnbounded<ArrangeRun>();
     private readonly ConcurrentDictionary<string, ArrangeRun> _runs = [];
@@ -189,28 +200,72 @@ internal sealed class ArrangeQueue(ArrangerRegistry registry, ArrangeRunner runn
 
     public sealed record Refusal(int Status, IReadOnlyList<string> Errors);
 
-    public ArrangeRun? Find(string id) => _runs.GetValueOrDefault(id);
-
-    /// <summary>Checks the request completely before anything is made, then queues it. Null when it was accepted.</summary>
-    public Refusal? Add(WireRequest request, out ArrangeRun? run)
+    public async Task<ArrangeRun?> FindAsync(string id, CancellationToken ct)
     {
-        run = null;
-        if (Wire.Check(request) is { Count: > 0 } errors) return new(400, errors);
+        if (_runs.GetValueOrDefault(id) is { } run) return run;
+        return store is not null && await store.FindAsync(id, ct) is { } saved ? new ArrangeRun(saved, store) : null;
+    }
+
+    public async Task<IReadOnlyList<RunSummary>> ListAsync(int limit, CancellationToken ct) =>
+        store is not null ? await store.ListAsync(limit, ct) : [.. _runs.Values.OrderByDescending(r => r.CreatedAt).Take(limit).Select(r => r.Summary())];
+
+    /// <summary>Checks the request completely before anything is made, saves it, then queues it.</summary>
+    public async Task<(Refusal? Refused, ArrangeRun? Run)> AddAsync(WireRequest request, CancellationToken ct)
+    {
+        if (Wire.Check(request) is { Count: > 0 } errors) return (new(400, errors), null);
+        List<RunItem>? items;
+        Refusal? refused;
+        if (request.Action == ArrangeAction.Arrange) refused = ToArrange(request, out items);
+        else if (request.Target!.RunId is { } id) refused = ToDestroy(id, await FindAsync(id, ct), out items);
+        else refused = ToDestroy(request.Target.Resources!, out items);
+        if (refused is not null) return (refused, null);
+
+        var run = new ArrangeRun(request, items!, store);
+        var twice = new Refusal(409, [$"The request \"{request.RequestId}\" was already received; use another id."]);
         lock (_adding)
         {
-            if (_runs.Values.Any(r => r.Request.RequestId == request.RequestId)) return new(409, [$"The request \"{request.RequestId}\" was already received; use another id."]);
-            List<RunItem>? items;
-            Refusal? refused;
-            if (request.Action == ArrangeAction.Arrange) refused = ToArrange(request, out items);
-            else if (request.Target!.RunId is { } id) refused = ToDestroy(id, out items);
-            else refused = ToDestroy(request.Target.Resources!, out items);
-            if (refused is not null) return refused;
-            run = new ArrangeRun(request, items!);
+            if (_runs.Values.Any(r => r.Request.RequestId == request.RequestId)) return (twice, null);
             _runs[run.Id] = run;
             Trim();
         }
+        if (store is not null)
+        {
+            var added = false;
+            try
+            {
+                // Not cancelled with the request: then it would be unclear whether the run is there.
+                added = await store.AddAsync(run.Saved(), [.. run.Items.Select(i => i.Saved())], CancellationToken.None);
+                if (!added) return (twice, null);
+            }
+            catch (Exception error)
+            {
+                log.LogError("A run could not be saved, so it was refused ({Type}: {Error})", error.GetType().Name, error.Message);
+                return (new(503, ["The worker cannot reach its database, so it did not start this run. Nothing was made."]), null);
+            }
+            finally
+            {
+                if (!added) _runs.TryRemove(run.Id, out _);
+            }
+        }
         _waiting.Writer.TryWrite(run);
-        return null;
+        return (null, run);
+    }
+
+    /// <summary>Opens the store before the first request, and ends the runs the last worker stopped in.</summary>
+    public override async Task StartAsync(CancellationToken ct)
+    {
+        if (store is not null)
+        {
+            await store.OpenAsync(ct);
+            foreach (var id in await store.UnfinishedAsync(ct))
+            {
+                if (await store.FindAsync(id, ct) is not { } saved) continue;
+                // Not resumed: the caller is gone, and so are the passwords made so far.
+                await runner.CloseAsync(new ArrangeRun(saved, store));
+                log.LogWarning("Run {Run} was not finished when the worker stopped; it is now marked as failed", id);
+            }
+        }
+        await base.StartAsync(ct);
     }
 
     private Refusal? Unknown(IEnumerable<string> kinds) => kinds.Distinct().Where(k => registry.Find(k) is null).ToList() is { Count: > 0 } unknown
@@ -230,13 +285,14 @@ internal sealed class ArrangeQueue(ArrangerRegistry registry, ArrangeRunner runn
         return null;
     }
 
-    private Refusal? ToDestroy(string runId, out List<RunItem>? items)
+    private Refusal? ToDestroy(string runId, ArrangeRun? run, out List<RunItem>? items)
     {
         items = null;
-        if (Find(runId) is not { Destroying: false } made) return new(400, [$"There is no arrange run \"{runId}\" here; send the resources instead."]);
+        if (run is not { Destroying: false } made) return new(400, [$"There is no arrange run \"{runId}\" here; send the resources instead."]);
         if (!made.Finished.IsCompleted) return new(409, [$"The run \"{runId}\" is not finished yet."]);
-        items = [.. made.Items.Where(i => i.Status == ResourceStatus.Created).Select(i => new RunItem { Key = i.Key, Kind = i.Kind, Arranger = i.Arranger, Needs = i.Needs, Name = i.Name, ExternalId = i.ExternalId, Final = i.Arranger.Map.FromSet(i.Arranger.Map.ReadSet(i.Final!, includeSecrets: false)) })];
-        return items.Count > 0 ? null : new(400, ["There is nothing to destroy: the run made nothing."]);
+        var there = made.Items.Where(i => i.Status == ResourceStatus.Created).ToList();
+        if (there.Count == 0) return new(400, ["There is nothing to destroy: the run made nothing."]);
+        return ToDestroy([.. there.Select(i => new WireTargetResource(i.Key, i.Kind, i.Needs, i.Set!, i.Name, i.ExternalId))], out items);
     }
 
     private Refusal? ToDestroy(IReadOnlyList<WireTargetResource> targets, out List<RunItem>? items)
@@ -253,7 +309,7 @@ internal sealed class ArrangeQueue(ArrangerRegistry registry, ArrangeRunner runn
                 var final = arranger.Map.FromSet(t.Set);
                 var id = arranger.Map.Id;
                 if (arranger.Map.Missing(final).Contains(id.Property.Name)) errors.Add($"\"{t.Key}\" has no \"{id.JsonName}\", so it cannot be found.");
-                list.Add(new RunItem { Key = t.Key, Kind = t.Kind, Arranger = arranger, Needs = t.Needs?.Distinct().ToList() ?? [], Name = t.Name, ExternalId = id.Property.GetValue(final)?.ToString(), Final = final });
+                list.Add(new RunItem { Key = t.Key, Kind = t.Kind, Arranger = arranger, Needs = t.Needs?.Distinct().ToList() ?? [], Name = t.Name, ExternalId = id.Property.GetValue(final)?.ToString(), Final = final, Set = arranger.Map.ReadSet(final, includeSecrets: false) });
             }
             catch (JsonException) { errors.Add($"The values of \"{t.Key}\" do not fit {arranger.Map.FinalType.Name}."); }
         }

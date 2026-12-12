@@ -64,7 +64,7 @@ public sealed class ArrangeClient(HttpClient http, ArrangeClientOptions options)
     private static async Task<T> ReadAsync<T>(HttpResponseMessage response, CancellationToken ct)
     {
         if (response.IsSuccessStatusCode) return await response.Content.ReadFromJsonAsync<T>(ArrangeJson.Options, ct) ?? throw new ArrangeException("The worker sent an empty answer.");
-        var reasons = response.StatusCode is HttpStatusCode.BadRequest or HttpStatusCode.Conflict && response.Content.Headers.ContentType?.MediaType == "application/json"
+        var reasons = response.StatusCode is HttpStatusCode.BadRequest or HttpStatusCode.Conflict or HttpStatusCode.ServiceUnavailable && response.Content.Headers.ContentType?.MediaType == "application/json"
             ? (await response.Content.ReadFromJsonAsync<WireProblem>(ArrangeJson.Options, ct))?.Errors : null;
         throw new ArrangeException(reasons is { Count: > 0 } ? $"The worker refused the request. {string.Join(" ", reasons)}" : $"The worker answered {(int)response.StatusCode} {response.ReasonPhrase}.");
     }

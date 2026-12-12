@@ -50,11 +50,19 @@ untouched. Static site, no server, no accounts, no secrets.
   class is filled and refuses a class that cannot work; `Wire.cs` is the JSON and its checks; `Arranged.cs` completes the
   objects. `dotnet/src/ResourceGraph.Arranging.Worker`: `ArrangeRunner.cs` (the order, slots, retries, events),
   `ArrangeRun.cs` (state, the claim, cleaning secrets out of texts), `Arranging.cs` (set-up, endpoints, the queue).
+- `dotnet/src/ResourceGraph.Arranging.Postgres` is the one `IRunStore` (`RunStore.cs` in the worker): the schema
+  `arrange`, made at start with `create … if not exists`. A change to a table needs a step there that also works on an
+  existing database. Without a store the worker keeps its runs in memory.
+- The site lists a worker's saved runs (`src/ui/arrange/worker-runs.ts`, pure part in `src/core/arrange/worker.ts`) and
+  opens one through its event stream. It is kept in the browser as `worker-<run id>`, so opening it again adds no copy. A
+  link only fills in an address; the page connects by itself only to a run the person chose in that list.
 - `tests/fixtures/typed-request.v3.json` is read by both test suites: a change to the JSON must pass both
   (`npm run check` and `npm run check:dotnet`), and after release is a new version.
 - Rules that must keep holding, each with a test in `WorkerTests.cs`: a password reaches only the caller with the claim,
   once, and never an event, a log, a plain GET or the site; only `ArrangeRetryException` is retried; nothing is made
   before the whole request is checked; without sign-in only this computer may call, by address and by host name.
+- And in `PostgresTests.cs`: a resource is on record before its arranger is called; when that save fails it is not
+  called; no password is in the database; a run the worker stopped in is ended at the next start, never continued.
 
 ## Arrange and authoring (later)
 
@@ -100,7 +108,8 @@ untouched. Static site, no server, no accounts, no secrets.
 | `npm run dev` | Vite dev server on http://localhost:5291 (`.claude/launch.json`: `resourcegraph-dev`) |
 | `npm test` | Node's test runner on `tests/**/*.test.ts` (Node ≥ 22.18 strips types itself) |
 | `npm run check` | The gate: typecheck, lint, tests (fails on skipped or todo tests), settings check, build |
-| `npm run check:dotnet` | The C# tests (.NET 10 SDK). Not part of `npm run check`, which also has to run without .NET: run both when the contract or `dotnet/` changes |
+| `npm run worker` | The sample C# worker with a local PostgreSQL (`scripts/dotnet.mjs`, `compose.yaml`; needs Docker Desktop) |
+| `npm run check:dotnet` | The C# tests (.NET 10 SDK and Docker Desktop; each database test makes and drops a database of its own). Not part of `npm run check`, which also has to run without .NET: run both when the contract or `dotnet/` changes |
 | `npm run build` | `dist/` plus `dist/version.json` |
 | `npm run sample` | Rewrites `public/examples/sample.ndjson`; `tests/sample.test.ts` fails when it is out of date |
 | `npm run recorder` | Builds `public/recorder.mjs`, `arrange.mjs`, `arrange-contract.mjs` and `arrange-blueprint.mjs` (`MODULES` in `scripts/build-recorder.mjs`); `tests/recorder.test.ts` and `tests/arrange-runner.test.ts` fail when they are out of date |
@@ -242,14 +251,16 @@ until then):
 ## Later: running as a service
 
 Partly built: the C# worker (`dotnet/`) has the API below for contract version 3, on the caller's own computer, with
-its runs in memory. The site itself stays a static page. Not built: PostgreSQL, callers on other computers, shared
-resources between runs, and the same API for blueprints (version 2). Choices that changed the plan below:
+its runs in PostgreSQL. The site itself stays a static page and keeps its own runs in the browser. Not built: callers on
+other computers, shared resources between runs, and the same API for blueprints (version 2). Choices that changed the plan below:
 
 - The workers are C#, because the code that makes things shares the caller's classes. JobKit and AppKeys are TypeScript
-  kits and cannot run inside it; a C# worker would use the same `jobs` ideas (leases, guarded status writes) on the
-  tables below, and check keys in the AppKeys format itself, or sit behind a small TypeScript front that uses the kits.
-- Secrets in a result go through the one-time claim, so `arrange_resources` never stores them; a restart before the
-  claim loses the passwords, and the run should then be destroyed and made again.
+  kits and cannot run inside it. The worker has one process per database (an advisory lock) and ends interrupted runs
+  instead of resuming them, so it needs no leases; several workers on one database would. For callers on other
+  computers it would check keys in the AppKeys format itself, or sit behind a small TypeScript front that uses the kit.
+- Its tables are `arrange.runs`, `arrange.run_resources` and `arrange.run_events` (`PostgresRunStore.cs`), not the ones
+  below. Secrets in a result go through the one-time claim and are never stored: a restart before the claim loses the
+  passwords, and the run should then be destroyed and made again.
 
 The plan as first written:
 
@@ -313,7 +324,7 @@ The plan as first written:
 - Controls are SjoerdUi elements (`@sjoerdvanloon/ui` 0.19.0, vendored in `vendor/` with its receipt and the
   distribution test `tests/vendor.test.ts`); plain buttons and fields use SjoerdUi's `--sj-*` tokens. To upgrade, copy
   the canonical archive another app pins for a tagged version, never an untagged one.
-- Settings: none. A new one goes into `settings.json` and `.env.example` in the same change; values would live in
+- Settings: the site reads none; the worker reads `ARRANGE_DATABASE_URL` (optional). A new one goes into `settings.json` and `.env.example` in the same change; values would live in
   Infisical (project `resourcegraph`). There is no `.infisical.yaml` because there is no Infisical project yet.
 - `npm run sample` after changing the simulator, then commit the new sample; `npm run recorder` after changing the
   recorder, the runner, `contract.ts` or `blueprint.ts`, then commit the built `public/*.mjs`; `npm run schemas` after

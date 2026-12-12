@@ -2,6 +2,7 @@
 
   <ItemGroup>
     <ProjectReference Include="../../src/ResourceGraph.Arranging.Worker/ResourceGraph.Arranging.Worker.csproj" />
+    <ProjectReference Include="../../src/ResourceGraph.Arranging.Postgres/ResourceGraph.Arranging.Postgres.csproj" />
     <ProjectReference Include="../CaseManagement.Contracts/CaseManagement.Contracts.csproj" />
   </ItemGroup>
 

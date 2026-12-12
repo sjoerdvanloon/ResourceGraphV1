@@ -23,6 +23,7 @@ import { renderBoard, renderDetails as renderStepDetails, renderInstances, resol
 import { Waterfall } from "./ui/waterfall.ts";
 import { buildTimeline, criticalPath, impact, kindStats, type PathStep, type Timeline } from "./core/timing.ts";
 import { LiveConnection } from "./ui/live.ts";
+import { savedRunId } from "./core/arrange/worker.ts";
 import { ArrangeApp, type NowRunning } from "./ui/arrange/app.ts";
 
 const style = document.createElement("style");
@@ -682,6 +683,8 @@ interface Session {
   name: string;
   scenario?: string;
   settings?: Record<string, number>;
+  /** The stream's address (live). */
+  url?: string;
   /** A loaded log's own events (the store only has what has been played so far). */
   events?: GraphEvent[];
   saved: boolean;
@@ -696,8 +699,8 @@ function newRunId(): string {
   return crypto.randomUUID ? crypto.randomUUID() : `run-${Date.now().toString(36)}`;
 }
 
-function beginSession(s: Omit<Session, "id" | "saved">): void {
-  session = { ...s, id: newRunId(), saved: false };
+function beginSession(s: Omit<Session, "id" | "saved"> & { id?: string }): void {
+  session = { ...s, id: s.id ?? newRunId(), saved: false };
 }
 
 /** Saves (or updates) the current run. */
@@ -714,7 +717,10 @@ async function saveSession(): Promise<void> {
     if (info.action) s.scenario = `${info.action}:${info.arrangement ?? ""}`;
   }
   try {
-    const run = makeRun({ id: s.id, name: s.name, source: s.source, events: [...events], scenario: s.scenario, settings: s.settings });
+    // A worker's run may be from days ago: it keeps its own time.
+    const began = s.source === "live" && savedRunId(s.url ?? "") ? events[0].ts : undefined;
+    const createdAt = began !== undefined && began > 1e12 ? new Date(began).toISOString() : undefined;
+    const run = makeRun({ id: s.id, name: s.name, createdAt, source: s.source, events: [...events], scenario: s.scenario, settings: s.settings });
     await runStore.put(run);
     runsStatus(`Saved "${run.name}".`);
     for (const key of [...totalsCache.keys()]) if (key.startsWith(`${run.id}|`)) totalsCache.delete(key);
@@ -1425,7 +1431,7 @@ byId("live-connect").addEventListener("click", () => {
   }
   if (!session || session.source !== "live") {
     finishSession();
-    beginSession({ source: "live", name: `Live from ${host} at ${new Date().toLocaleTimeString()}` });
+    beginSession({ id: savedRunId(url) ?? undefined, source: "live", url, name: `Live from ${host} at ${new Date().toLocaleTimeString()}` });
   }
   showErrors(byId("live-errors"), []);
   live.connect(url);
@@ -1474,9 +1480,15 @@ const arrange = new ArrangeApp({
   runsChanged: () => refreshSavedRuns(),
   current: () => nowRunning(),
   liveEvents: () => store.log,
-  showLive(url) {
+  showLive(url, connect) {
     showTab("live");
     if (url) byId<HTMLInputElement>("live-url").value = url;
+    if (url && connect) {
+      live.disconnect();
+      byId<SjSwitch>("live-clear").checked = true;
+      byId("live-connect").click();
+      return;
+    }
     byId<HTMLInputElement>("live-url").focus({ preventScroll: true });
   },
   showView: (name) => showView(name),

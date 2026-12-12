@@ -1,0 +1,83 @@
+// "Saved by a worker" on the Runs page: the runs a C# worker keeps in its database, read when asked for.
+import { seconds } from "../../core/arrange/insights.ts";
+import { RUN_STATUS_LABELS, RUN_STATUS_TONES } from "../../core/arrange/requests.ts";
+import { DEFAULT_WORKER, eventsAddress, listAddress, parseWorkerRuns, workerAddress, type WorkerRun } from "../../core/arrange/worker.ts";
+import { el } from "../dom.ts";
+import { badge } from "./arrangements-page.ts";
+
+const ADDRESS_KEY = "resourcegraph.worker";
+
+export class WorkerRuns {
+  /** Stays the same element, so the list survives when the page around it is drawn again. */
+  readonly element = el("section", { class: "panel runs-list", attrs: { "aria-label": "Saved by a worker" } });
+  readonly #open: (stream: string) => void;
+  readonly #address = el("input", { attrs: { type: "url", placeholder: DEFAULT_WORKER, spellcheck: "false" } });
+  readonly #show = el("button", { text: "Show runs", attrs: { type: "submit" } });
+  readonly #status = el("p", { class: "hint", attrs: { role: "status" } });
+  readonly #list = el("div", { class: "arr-table-wrap" });
+
+  constructor(open: (stream: string) => void) {
+    this.#open = open;
+    this.#address.value = localStorage.getItem(ADDRESS_KEY) ?? DEFAULT_WORKER;
+    const form = el("form", { class: "worker-form" }, el("label", { class: "field" }, el("span", { text: "Worker address" }), this.#address), this.#show);
+    form.noValidate = true;
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      void this.#load();
+    });
+    this.element.append(
+      el("h3", { text: "Saved by a worker" }),
+      el("p", { class: "hint", text: "The C# worker keeps its runs in PostgreSQL. Open one to see it here as it happened, or live when it is still running." }),
+      form,
+      this.#status,
+      this.#list,
+    );
+  }
+
+  async #load(): Promise<void> {
+    const worker = workerAddress(this.#address.value);
+    if (!worker) {
+      this.#status.textContent = `Type an address such as ${DEFAULT_WORKER}.`;
+      return;
+    }
+    this.#show.disabled = true;
+    this.#status.textContent = "Loading…";
+    try {
+      const answer = await fetch(listAddress(worker), { signal: AbortSignal.timeout(15_000) });
+      const runs = answer.ok ? parseWorkerRuns(await answer.json()) : null;
+      if (!runs) {
+        this.#status.textContent = `${worker} answered, but not with a list of runs.`;
+        return;
+      }
+      localStorage.setItem(ADDRESS_KEY, worker);
+      this.#address.value = worker;
+      this.#status.textContent = runs.length ? "" : "This worker has no runs yet.";
+      this.#list.replaceChildren(...(runs.length ? [this.#table(worker, runs)] : []));
+    } catch {
+      // The browser does not say why: not running, or the site may not reach it.
+      this.#status.textContent = `No answer from ${worker}. Is the worker running, and may this site reach your computer? Your browser may ask for that.`;
+    } finally {
+      this.#show.disabled = false;
+    }
+  }
+
+  #table(worker: string, runs: WorkerRun[]): HTMLElement {
+    const head = el("tr", {}, ...["Action", "Run", "Environment", "Status", "Received", "Duration", "Resources"].map((h) => el("th", { text: h, attrs: { scope: "col" } })));
+    const rows = runs.map((r) => {
+      const open = el("button", { class: "linklike runs-open", text: r.name, attrs: { type: "button" } });
+      open.addEventListener("click", () => this.#open(eventsAddress(worker, r.id)));
+      return el(
+        "tr",
+        {},
+        el("td", {}, badge(r.action === "destroy" ? "Destroy" : "Arrange", r.action === "destroy" ? "warning" : "info")),
+        el("td", {}, open),
+        el("td", { text: r.environment }),
+        el("td", {}, r.status === "queued" ? badge("Waiting", "muted") : badge(RUN_STATUS_LABELS[r.status], RUN_STATUS_TONES[r.status])),
+        el("td", { text: new Date(r.createdAt).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) }),
+        el("td", { text: r.durationMs === undefined ? "…" : seconds(r.durationMs) }),
+        el("td", { class: "num", text: String(r.resources) }),
+      );
+    });
+    return el("table", { class: "table runs-requests" }, el("thead", {}, head), el("tbody", {}, ...rows));
+  }
+}

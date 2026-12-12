@@ -27,6 +27,7 @@ internal sealed partial class ArrangeRunner(IServiceScopeFactory scopes, Arrangi
         foreach (var i in run.Items) run.Emit("resource.discovered", ("id", i.Key), ("type", i.Kind), ("label", i.Name ?? i.Key), ("state", run.Destroying ? "done" : null));
         foreach (var i in run.Items)
             foreach (var need in i.Needs.Where(run.ByKey.ContainsKey)) run.Emit("edge.added", ("from", i.Key), ("to", need), ("kind", "depends"));
+        await TrySaveAsync(run);
 
         using var slots = new SemaphoreSlim(concurrency);
         var done = run.Items.ToDictionary(i => i.Key, _ => new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously));
@@ -50,7 +51,49 @@ internal sealed partial class ArrangeRunner(IServiceScopeFactory scopes, Arrangi
                 done[item.Key].SetResult(ok);
             }
         }));
+        await EndAsync(run);
+    }
+
+    /// <summary>Ends a run the worker stopped in: says what was made, what may have been made and what was not.</summary>
+    public async Task CloseAsync(ArrangeRun run)
+    {
+        foreach (var item in run.Items.Where(i => i.Status is null))
+        {
+            if (!item.Started)
+            {
+                Skip(run, item, "the worker stopped");
+                continue;
+            }
+            run.Emit("call.failed", ("call", CallId(item)), ("error", Unclear));
+            Settle(run, item, ResourceStatus.Failed, Unclear);
+        }
+        await EndAsync(run);
+    }
+
+    /// <summary>The end is worth waiting for: a database that is away for a moment should not cost the run its result.</summary>
+    private async Task EndAsync(ArrangeRun run)
+    {
         run.Finish();
+        for (var attempt = 1; !await TrySaveAsync(run) && attempt < 5; attempt++) await Task.Delay(options.RetryDelay * attempt);
+        run.Complete();
+    }
+
+    private const string Unclear = "the worker stopped during this call, so it may or may not have been done";
+
+    private static string CallId(RunItem item) => $"c-{item.Key}";
+
+    private async Task<bool> TrySaveAsync(ArrangeRun run)
+    {
+        try
+        {
+            await run.SaveAsync();
+            return true;
+        }
+        catch (Exception error)
+        {
+            log.LogError("Run {Run} could not be saved ({Type}: {Error}); it is tried again with the next change", run.Id, error.GetType().Name, run.Clean(error.Message));
+            return false;
+        }
     }
 
     private async Task<bool> CallAsync(ArrangeRun run, RunItem item, int wave, SemaphoreSlim slots, CancellationToken stopping)
@@ -60,9 +103,19 @@ internal sealed partial class ArrangeRunner(IServiceScopeFactory scopes, Arrangi
         try
         {
             var kind = Words(item.Kind);
-            var call = $"c-{item.Key}";
+            var call = CallId(item);
             run.Emit("call.started", ("call", call), ("resource", item.Key), ("label", item.Name ?? item.Key), ("operation", $"{(run.Destroying ? "delete" : "create")}{kind.Replace(" ", "")}"), ("collection", kind),
                 ("attrs", new JsonObject { ["node"] = item.Key, ["kind"] = item.Kind, ["wave"] = wave.ToString() }), ("action", run.Destroying ? "delete" : null));
+            // On record before anything is made, so a crash cannot leave something behind that nobody knows of.
+            item.Started = true;
+            run.Touch(item);
+            if (!await TrySaveAsync(run))
+            {
+                var problem = $"the run could not be saved, so this was not {(run.Destroying ? "deleted" : "made")}";
+                run.Emit("call.failed", ("call", call), ("error", problem));
+                Settle(run, item, ResourceStatus.Failed, problem);
+                return false;
+            }
             var retries = run.Request.Options?.Retries ?? options.Retries;
             for (var attempt = 1; ; attempt++)
             {
@@ -71,6 +124,7 @@ internal sealed partial class ArrangeRunner(IServiceScopeFactory scopes, Arrangi
                     await (run.Destroying ? DeleteAsync(run, item, stopping) : CreateAsync(run, item, stopping));
                     run.Emit("call.succeeded", ("call", call));
                     Settle(run, item, run.Destroying ? ResourceStatus.Deleted : ResourceStatus.Created, null);
+                    await TrySaveAsync(run);
                     return true;
                 }
                 catch (ArrangeRetryException error) when (attempt <= retries && !stopping.IsCancellationRequested)
@@ -85,6 +139,7 @@ internal sealed partial class ArrangeRunner(IServiceScopeFactory scopes, Arrangi
                     log.LogWarning("Run {Run}: {Key} ({Kind}) failed with {Type}: {Error}", run.Id, item.Key, item.Kind, error.GetType().Name, text);
                     run.Emit("call.failed", ("call", call), ("error", text));
                     Settle(run, item, ResourceStatus.Failed, text);
+                    await TrySaveAsync(run);
                     return false;
                 }
             }
@@ -98,7 +153,7 @@ internal sealed partial class ArrangeRunner(IServiceScopeFactory scopes, Arrangi
     private async Task CreateAsync(ArrangeRun run, RunItem item, CancellationToken stopping)
     {
         await using var scope = scopes.CreateAsyncScope();
-        var map = item.Arranger.Map;
+        var map = item.Arranger!.Map;
         var context = Context(run, item, stopping);
         var final = await item.Arranger.Create(scope.ServiceProvider, item.Spec!, context);
         foreach (var secret in map.Sets.Where(s => s.Secret))
@@ -114,12 +169,13 @@ internal sealed partial class ArrangeRunner(IServiceScopeFactory scopes, Arrangi
         item.ExternalId = map.Id.Property.GetValue(final)?.ToString();
         item.Name = map.NameOf(item.Spec, final) ?? item.Key;
         item.Final = final;
+        item.Set = map.ReadSet(final, includeSecrets: false);
     }
 
     private async Task DeleteAsync(ArrangeRun run, RunItem item, CancellationToken stopping)
     {
         await using var scope = scopes.CreateAsyncScope();
-        await item.Arranger.Delete(scope.ServiceProvider, item.Final!, Context(run, item, stopping));
+        await item.Arranger!.Delete(scope.ServiceProvider, item.Final!, Context(run, item, stopping));
     }
 
     private static ArrangeContext Context(ArrangeRun run, RunItem item, CancellationToken stopping) => new(run.Request, item.Key,
@@ -137,6 +193,7 @@ internal sealed partial class ArrangeRunner(IServiceScopeFactory scopes, Arrangi
     {
         item.Error = error;
         item.Status = status;
+        run.Touch(item);
         var action = status switch { ResourceStatus.Created => "created", ResourceStatus.Deleted => "deleted", _ => "failed" };
         run.Emit("arrange.item", ("key", item.Key), ("node", item.Key), ("kind", item.Kind), ("name", item.Name ?? item.Key), ("externalId", item.ExternalId), ("action", action));
     }
