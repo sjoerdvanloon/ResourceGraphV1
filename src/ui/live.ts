@@ -70,7 +70,11 @@ export class LiveConnection {
       } else {
         const sse = new EventSource(url);
         this.#sse = sse;
-        sse.addEventListener("open", () => h.status("open", `Connected (server-sent events) to ${url}.`));
+        let opened = false;
+        sse.addEventListener("open", () => {
+          opened = true;
+          h.status("open", `Connected (server-sent events) to ${url}.`);
+        });
         sse.addEventListener("message", (e) => onMessage(e.data));
         // The recorder sends `event: end` when its run is over: stop here instead of letting the browser retry.
         sse.addEventListener("end", () => {
@@ -85,7 +89,8 @@ export class LiveConnection {
           if (sse.readyState === EventSource.CLOSED) {
             this.#sse = null;
             h.status("error", "The stream closed. Check the address, CORS and that it serves text/event-stream.");
-          } else h.status("connecting", "Connection lost; the browser is retrying…");
+          } else if (opened) h.status("connecting", "Connection lost; the browser is retrying…");
+          else h.status("connecting", `No answer from ${new URL(url).host} yet; trying again. Is it running, and may this site reach it? Your browser may ask for that.`);
         });
       }
     } catch (error) {

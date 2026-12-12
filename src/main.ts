@@ -631,14 +631,19 @@ const live = new LiveConnection({
   errors: (errors) => showErrors(byId("live-errors"), errors),
   status: (status, detail) => {
     byId("live-status").textContent = detail;
+    liveNote = detail;
     const connected = status === "open" || status === "connecting";
     byId<HTMLButtonElement>("live-connect").disabled = connected;
     byId<HTMLButtonElement>("live-disconnect").disabled = !connected;
     liveOpen = connected;
     if (!connected && session?.source === "live") void saveSession();
+    // Without events nothing else redraws the head.
+    arrange.tick();
   },
 });
 let liveOpen = false;
+/** How the live connection is going, in words. */
+let liveNote = "";
 /** Resources in the replay being played (the whole run, before it has all played). */
 let replayTotal = 0;
 
@@ -655,6 +660,7 @@ function nowRunning(): NowRunning | null {
     action: store.info.action === "destroy" ? "destroy" : "arrange",
     playing: playing || liveOpen,
     live: liveOpen || session?.source === "live",
+    waiting: session?.source === "live" && s.resources === 0 ? liveNote : undefined,
     resources: s.resources,
     total: replay && session?.source !== "live" ? replayTotal : undefined,
     inFlight: s.inFlight,
