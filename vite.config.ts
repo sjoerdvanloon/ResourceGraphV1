@@ -8,12 +8,17 @@ const api = (env: NodeJS.ProcessEnv): Plugin => ({
   name: "resourcegraph-api",
   configureServer(server) {
     const handle = nodeHandler({ env, query: connect(env.ARRANGE_SITE_DATABASE_URL) });
-    server.middlewares.use((req, res, next) => (req.url?.startsWith("/api/") ? void handle(req, res) : next()));
+    server.middlewares.use((req, res, next) => {
+      if (req.url?.startsWith("/api/")) return void handle(req, res);
+      // As .vercel/output's config.json does online.
+      if (/^\/admin(\/|\?|$)/.test(req.url ?? "")) req.url = "/admin.html";
+      next();
+    });
   },
 });
 
 export default defineConfig(({ mode }) => ({
   plugins: [api({ ...loadEnv(mode, process.cwd(), ""), ...process.env })],
   server: { port: 5291, strictPort: true },
-  build: { target: "es2022", outDir: "dist", chunkSizeWarningLimit: 900 },
+  build: { target: "es2022", outDir: "dist", chunkSizeWarningLimit: 900, rolldownOptions: { input: ["index.html", "admin.html"] } },
 }));

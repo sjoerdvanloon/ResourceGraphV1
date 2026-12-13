@@ -4,7 +4,7 @@
 | --- | --- | --- |
 | The site, `resourcegraph.sjoerdvanloon.nl` | Vercel, project `resourcegraphv1` ([`vercel.json`](../vercel.json)) | a push to `main` |
 | The C# worker, `arrange.sjoerdvanloon.nl` | Render, service `resourcegraph-worker`, Frankfurt ([`render.yaml`](../render.yaml), [`dotnet/Dockerfile`](../dotnet/Dockerfile)) | a push to `main` that changes the worker |
-| The site's server part (`/api/*`: the sign-in, and keys to view the online worker's runs) | Vercel, the same project ([`server/`](../server)) | with the site |
+| The site's server part (`/api/*`: the sign-in, keys to view the online worker's runs, and [`/admin`](https://resourcegraph.sjoerdvanloon.nl/admin)) | Vercel, the same project ([`server/`](../server)) | with the site |
 | The worker's runs and keys | Neon, project `resourcegraph`, Frankfurt | `npm run online:setup` |
 
 The online worker runs the sample in `dotnet/samples/CaseManagement.Worker`: its case system is made up and lives in the
@@ -21,6 +21,7 @@ Every value lives in Infisical (EU cloud, project `resourcegraph`, environment `
 | `ARRANGE_DATABASE_URL` | `npm run online:setup` | the worker. Copied from Infisical to Render by hand: Infisical's syncs are all in use |
 | `ARRANGE_SITE_DATABASE_URL`, `ARRANGE_URL`, `SIGNIN_ISSUER`, `SIGNIN_APP`, `SIGNIN_SESSION_SECRET`, `APP_ORIGIN` | `npm run online:setup -- --site` | the site. Copied to Vercel by `npm run online:settings:push` |
 | `ALLOWED_EMAILS` | typed in Infisical | the site: who may sign in. Copied to Vercel the same way |
+| `ERRORLOG_ENDPOINT`, `ERRORLOG_INGEST_TOKEN`, `ERRORLOG_APPLICATION_ID`, `ERRORLOG_ENVIRONMENT`, `FEEDBACK_SERVICE_URL`, `FEEDBACK_SECRET_KEY` | `npm run register -- resourcegraph` in LibraryTrackerV1 | the site: error reports and the feedback dialog, each off without its settings. Copied to Vercel the same way |
 | `ARRANGE_REQUIRE_KEYS` | [`render.yaml`](../render.yaml) | the worker. Also on in the container itself |
 
 ## Setting it up once
@@ -32,12 +33,14 @@ Every value lives in Infisical (EU cloud, project `resourcegraph`, environment `
    make keys, and writes `ARRANGE_DATABASE_URL` to Infisical.
 4. **Render:** **New → Blueprint**, choose this repository, and paste `ARRANGE_DATABASE_URL` from Infisical.
 5. **DNS** (OVH): the CNAME that Render shows for `arrange.sjoerdvanloon.nl`.
-6. `npm run --silent online:key -- "My computer" | Set-Clipboard` makes a key.
-
+6. `npm run --silent online:key -- "My computer" | Set-Clipboard` makes a key. Once the site runs, make, rotate and revoke
+   keys on [`/admin/api-keys`](https://resourcegraph.sjoerdvanloon.nl/admin/api-keys) instead.
 7. **Sign-in on the site:** add `resourcegraph` to `service/apps.mjs` in SignInKitV1, with the return address
    `https://resourcegraph.sjoerdvanloon.nl/api/auth/central/return`. Run `npm run online:setup -- --site`, fill in
    `ALLOWED_EMAILS` in Infisical, run `npm run online:settings:push` (once before that: `vercel link`), and deploy the
    site: a push to `main`, or Redeploy in Vercel.
+8. **ErrorLog and FeedbackKit:** in LibraryTrackerV1, `npm run register -- resourcegraph --policy=<file> --apply`, with the
+   output of `npm run errorlog:policy` as the file. Then copy the settings to Vercel and redeploy, as in step 7.
 
 Then check `https://arrange.sjoerdvanloon.nl/version.json` (the commit) and `/api/health` (200, `ready`).
 

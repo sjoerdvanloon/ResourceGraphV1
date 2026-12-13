@@ -13,6 +13,8 @@ export class Session {
   name: string | null = null;
   /** The online worker's origin, once signed in. */
   worker: string | null = null;
+  /** FeedbackKit's address, for someone signed in where it is set up. */
+  feedback: string | null = null;
   /** Settles when the above is known; never fails. */
   readonly ready: Promise<void>;
   #key: Promise<ViewKey> | null = null;
@@ -24,10 +26,11 @@ export class Session {
   async #load(): Promise<void> {
     try {
       const answer = await fetch("/api/auth/me", { signal: AbortSignal.timeout(10_000) });
-      const me = answer.ok ? ((await answer.json()) as { signIn?: unknown; person?: { name?: unknown } | null; worker?: unknown }) : {};
+      const me = answer.ok ? ((await answer.json()) as { signIn?: unknown; person?: { name?: unknown } | null; worker?: unknown; feedback?: unknown }) : {};
       this.signIn = me.signIn === true;
       this.name = typeof me.person?.name === "string" ? me.person.name : null;
       this.worker = this.name !== null && typeof me.worker === "string" ? me.worker : null;
+      this.feedback = this.name !== null && typeof me.feedback === "string" ? me.feedback : null;
     } catch {
       // Without an answer the site works as it does for someone who is not signed in.
     }
@@ -56,19 +59,36 @@ export class Session {
   }
 }
 
+/** The sign-in, coming back to the page that is open now. */
+export const signInAddress = () => `/api/auth/signin?return=${encodeURIComponent(location.pathname + location.hash)}`;
+
 /** Sign in, or the name with a way out, in the page's header. Nothing where nobody can sign in. */
 export async function showAccount(place: HTMLElement, session: Session): Promise<void> {
   await session.ready;
   if (!session.signIn) return;
   if (session.name === null) {
     const link = el("a", { class: "link", text: "Sign in", attrs: { id: "sign-in" } });
-    const address = () => `/api/auth/signin?return=${encodeURIComponent(location.pathname + location.hash)}`;
-    link.href = address();
-    link.addEventListener("click", () => (link.href = address())); // back to the run that is open now
+    link.href = signInAddress();
+    link.addEventListener("click", () => (link.href = signInAddress())); // back to the run that is open now
     place.replaceChildren(link);
     return;
   }
   const form = el("form", { class: "account", attrs: { method: "post", action: "/api/auth/signout" } });
   form.append(el("span", { class: "account-name", text: session.name }), el("button", { class: "linklike", text: "Sign out", attrs: { type: "submit" } }));
-  place.replaceChildren(form);
+  const admin = location.pathname.startsWith("/admin") ? [] : [el("a", { class: "link", text: "Admin", attrs: { href: "/admin" } })];
+  place.replaceChildren(...admin, form);
+  if (session.feedback) await showFeedback(place, session.feedback);
+}
+
+/** FeedbackKit's button and dialog. Its elements are only loaded for someone who can use them. */
+async function showFeedback(place: HTMLElement, endpoint: string): Promise<void> {
+  try {
+    await import("feedback-kit/elements");
+  } catch {
+    return; // the page works without it
+  }
+  const reporter = document.createElement("feedback-reporter");
+  for (const [name, value] of Object.entries({ endpoint, "token-url": "/api/feedback-token", "logged-in": "", recipient: "Sjoerd" })) reporter.setAttribute(name, value);
+  document.body.append(reporter);
+  place.prepend(document.createElement("feedback-button"));
 }

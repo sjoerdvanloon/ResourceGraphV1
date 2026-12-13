@@ -31,7 +31,7 @@ const signIn = async (ask: ReturnType<typeof site>["ask"]) => {
 
 test("server: signed out, nobody gets a key or learns the worker's address", async () => {
   const { ask, queries } = site();
-  assert.deepEqual(await (await ask("/api/auth/me")).json(), { signIn: true, person: null, worker: null });
+  assert.deepEqual(await (await ask("/api/auth/me")).json(), { signIn: true, person: null, worker: null, feedback: null });
   assert.equal((await ask("/api/worker-key", { method: "POST" })).status, 401);
   assert.equal((await ask("/api/worker-key", { method: "POST", cookie: "signin-dev=made-up" })).status, 401);
   assert.equal(queries.length, 0);
@@ -40,7 +40,7 @@ test("server: signed out, nobody gets a key or learns the worker's address", asy
 test("server: signed in, the page gets a key that only reads and stops within the hour", async () => {
   const { ask, queries } = site();
   const cookie = await signIn(ask);
-  assert.deepEqual(await (await ask("/api/auth/me", { cookie })).json(), { signIn: true, person: { name: "Developer" }, worker: WORKER });
+  assert.deepEqual(await (await ask("/api/auth/me", { cookie })).json(), { signIn: true, person: { name: "Developer" }, worker: WORKER, feedback: null });
   const answer = await ask("/api/worker-key", { method: "POST", cookie });
   assert.equal(answer.headers.get("cache-control"), "no-store");
   const { worker, key, expiresAt } = (await answer.json()) as { worker: string; key: string; expiresAt: string };

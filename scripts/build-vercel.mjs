@@ -35,6 +35,7 @@ await writeFile(
       { src: "/assets/(.*)", headers: { "Cache-Control": "public, max-age=31536000, immutable" }, continue: true },
       { handle: "filesystem" },
       { src: "/api/(.*)", dest: "/api" },
+      { src: "/admin(?:/.*)?", dest: "/admin.html" },
     ],
   }),
 );

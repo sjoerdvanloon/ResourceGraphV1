@@ -1,4 +1,5 @@
-// "Saved by a worker" on the Runs page: the runs a C# worker keeps in its database, read when asked for.
+// "Saved by a worker" on the Runs page: the runs a C# worker keeps in its database. The online worker's are read when
+// someone signed in first sees this list; a worker at another address only when asked.
 import { seconds } from "../../core/arrange/insights.ts";
 import { RUN_STATUS_LABELS, RUN_STATUS_TONES } from "../../core/arrange/requests.ts";
 import { DEFAULT_WORKER, destroyedLabel, eventsAddress, listAddress, parseWorkerRuns, workerAddress, type WorkerRun } from "../../core/arrange/worker.ts";
@@ -34,6 +35,14 @@ export class WorkerRuns {
       this.#which.prepend(el("option", { text: "Online worker", attrs: { value: ONLINE } }));
       const last = localStorage.getItem(CHOICE_KEY);
       if (last === ONLINE || (last === null && session.worker)) this.#choose(ONLINE);
+      if (!session.worker) return;
+      const seen = new IntersectionObserver((entries) => {
+        if (!entries.some((e) => e.isIntersecting)) return;
+        seen.disconnect();
+        // Not over a choice or a list that is already there.
+        if (this.#which.value === ONLINE && !this.#show.disabled && !this.#list.hasChildNodes()) void this.#load();
+      });
+      seen.observe(this.element);
     });
     const form = el("form", { class: "worker-form" }, el("label", { class: "field" }, el("span", { text: "Worker" }), this.#which), this.#addressField, this.#show);
     form.noValidate = true;

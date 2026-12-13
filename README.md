@@ -30,7 +30,8 @@ look at.
 
 Live at **https://resourcegraph.sjoerdvanloon.nl** (also `https://resourcegraphv1.vercel.app`). Everything on it
 works without an account, and what you open or simulate stays in your browser. Only the online worker's runs need you to
-sign in.
+sign in; their list then loads by itself. Signed in, `/admin` has the keys for the systems that send graphs to the online
+worker, and shows whether everything it depends on works.
 
 ```
 npm install
