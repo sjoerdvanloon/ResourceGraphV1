@@ -5,7 +5,7 @@
 //
 // Where the commit comes from, first one that is set:
 //   VERCEL_GIT_COMMIT_SHA   a Vercel project connected to GitHub
-//   BUILD_COMMIT            `vercel deploy --build-env BUILD_COMMIT=…`: a CLI deployment has no git on Vercel
+//   BUILD_COMMIT            dotnet/Dockerfile (from RENDER_GIT_COMMIT), or `vercel deploy --build-env BUILD_COMMIT=…`: a CLI deployment has no git on Vercel
 //   git rev-parse HEAD      a local build
 import { readFile, writeFile, mkdir } from "node:fs/promises";
 import { execFileSync } from "node:child_process";
@@ -26,7 +26,7 @@ const info = {
   commit,
   shortCommit: commit ? commit.slice(0, 7) : null,
   ref: env.VERCEL_GIT_COMMIT_REF || env.BUILD_REF || null,
-  environment: env.VERCEL_ENV || null,
+  environment: env.VERCEL_ENV || env.BUILD_ENVIRONMENT || null,
   builtAt: new Date().toISOString(),
 };
 await mkdir(outDir, { recursive: true });

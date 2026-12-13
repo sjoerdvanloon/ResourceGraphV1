@@ -158,8 +158,37 @@ public sealed class PostgresRunStore : IRunStore, IArrangeKeys, IAsyncDisposable
             await using var tables = new NpgsqlCommand("do $$ begin if to_regclass('arrange.runs') is not null then lock table arrange.runs, arrange.run_resources, arrange.run_events; end if; end $$", connection, transaction);
             await tables.ExecuteNonQueryAsync(ct);
             await using var create = new NpgsqlCommand($"{Schema}insert into arrange.schema_version values ({SchemaVersion});", connection, transaction);
-            await create.ExecuteNonQueryAsync(ct);
+            try { await create.ExecuteNonQueryAsync(ct); }
+            catch (PostgresException error) when (error.SqlState == PostgresErrorCodes.InsufficientPrivilege)
+            {
+                throw new InvalidOperationException("The worker's database needs newer tables than it has, and this role may not make them. Update the tables with the owner's connection first (the sample: npm run online:setup -- --tables).", error);
+            }
         }
+        await transaction.CommitAsync(ct);
+    }
+
+    /// <summary>
+    /// Makes the role a worker connects as, or gives it a new password, with no more rights than it needs: it can use
+    /// the tables but not change them, and not make keys. Connect as the owner, after <see cref="OpenAsync"/>.
+    /// </summary>
+    /// <param name="password">Letters, digits, - and _ only: PostgreSQL takes no parameters here.</param>
+    public async Task MakeRoleAsync(string role, string password, CancellationToken ct = default)
+    {
+        if (!role.All(c => c is >= 'a' and <= 'z' or '_') || role.Length is 0 or > 60) throw new ArgumentException("A role's name is lowercase letters and _.");
+        if (password.Length < 20 || !password.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_')) throw new ArgumentException("The password must be at least 20 letters, digits, - and _.");
+        await using var connection = await _db.OpenConnectionAsync(ct);
+        await using var transaction = await connection.BeginTransactionAsync(ct);
+        await using var command = new NpgsqlCommand("select exists (select from pg_roles where rolname = $1)", connection, transaction) { Parameters = { Of(role) } };
+        var there = await command.ExecuteScalarAsync(ct) is true;
+        command.Parameters.Clear();
+        command.CommandText = $"""
+            {(there ? "alter" : "create")} role {role} with login password '{password}';
+            grant usage on schema arrange to {role};
+            grant select, insert, update, delete on arrange.runs, arrange.run_resources, arrange.run_events to {role};
+            grant select, update (last_used_at, usage_count) on arrange.app_keys to {role};
+            grant select on arrange.schema_version to {role};
+            """;
+        await command.ExecuteNonQueryAsync(ct);
         await transaction.CommitAsync(ct);
     }
 

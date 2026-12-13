@@ -1,0 +1,32 @@
+# The C# worker at https://arrange.sjoerdvanloon.nl (docs/DEPLOYMENT.md). Create it once in the Render dashboard:
+# New → Blueprint → this repository. After that a push to main that changes the worker deploys it.
+# The free plan sleeps after 15 minutes without calls and takes about a minute to wake; "starter" is always on.
+services:
+  - type: web
+    name: resourcegraph-worker
+    runtime: docker
+    plan: free
+    region: frankfurt
+    branch: main
+    autoDeploy: true
+    dockerfilePath: ./dotnet/Dockerfile
+    dockerContext: .
+    buildFilter:
+      paths:
+        - dotnet/**
+        - render.yaml
+        - .dockerignore
+        - scripts/write-version.mjs
+      ignoredPaths:
+        - dotnet/tests/**
+        - dotnet/**/*.md
+    # Not /api/health: that asks the database, and Render asks all day, so the database would never sleep.
+    healthCheckPath: /version.json
+    domains:
+      - arrange.sjoerdvanloon.nl
+    envVars:
+      # From Infisical (resourcegraph, prod), where `npm run online:setup` writes it. Entered in the dashboard, never here.
+      - key: ARRANGE_DATABASE_URL
+        sync: false
+      - key: ARRANGE_REQUIRE_KEYS
+        value: "on"

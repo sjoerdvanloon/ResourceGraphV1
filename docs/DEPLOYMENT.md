@@ -1,0 +1,49 @@
+# Deployment
+
+| What | Where | Deploys |
+| --- | --- | --- |
+| The site, `resourcegraph.sjoerdvanloon.nl` | Vercel, project `resourcegraphv1` ([`vercel.json`](../vercel.json)) | a push to `main` |
+| The C# worker, `arrange.sjoerdvanloon.nl` | Render, service `resourcegraph-worker`, Frankfurt ([`render.yaml`](../render.yaml), [`dotnet/Dockerfile`](../dotnet/Dockerfile)) | a push to `main` that changes the worker |
+| The worker's runs and keys | Neon, project `resourcegraph`, Frankfurt | `npm run online:setup` |
+
+The online worker runs the sample in `dotnet/samples/CaseManagement.Worker`: its case system is made up and lives in the
+worker's memory. A restart empties it; a destroy still succeeds after that, because deleting something that is gone does.
+
+## Settings
+
+Every value lives in Infisical (EU cloud, project `resourcegraph`, environment `prod`). Names and meaning:
+[`settings.json`](../settings.json).
+
+| Setting | Made by | Read by |
+| --- | --- | --- |
+| `ARRANGE_MIGRATION_DATABASE_URL` | copied from Neon once | `online:setup` and `online:key`, on your own computer. Never in Render |
+| `ARRANGE_DATABASE_URL` | `npm run online:setup` | the worker. Copied from Infisical to Render by hand: Infisical's syncs are all in use |
+| `ARRANGE_REQUIRE_KEYS` | [`render.yaml`](../render.yaml) | the worker. Also on in the container itself |
+
+## Setting it up once
+
+1. **Neon:** make the project `resourcegraph` in Frankfurt.
+2. **Infisical:** make the project `resourcegraph`. In `prod`, add `ARRANGE_MIGRATION_DATABASE_URL`: in Neon, **Connect**,
+   with **Connection pooling** off, and copy the connection string. Put the project's id in `.infisical.yaml`.
+3. `npm run online:setup` makes the tables and the role `arrange_worker`, which can use the tables but not change them or
+   make keys, and writes `ARRANGE_DATABASE_URL` to Infisical.
+4. **Render:** **New → Blueprint**, choose this repository, and paste `ARRANGE_DATABASE_URL` from Infisical.
+5. **DNS** (OVH): the CNAME that Render shows for `arrange.sjoerdvanloon.nl`.
+6. `npm run --silent online:key -- "My computer" | Set-Clipboard` makes a key.
+
+Then check `https://arrange.sjoerdvanloon.nl/version.json` (the commit) and `/api/health` (200, `ready`).
+
+## Later
+
+- **A change to the tables** (a higher `SchemaVersion` in `PostgresRunStore.cs`): run `npm run online:setup -- --tables`
+  before merging to `main`. Otherwise the new worker refuses to start, and Render keeps the old one running.
+- **A new password for the worker:** `npm run online:setup`, then paste the new `ARRANGE_DATABASE_URL` in Render
+  (**Environment**). The old one stops working at once.
+- **A deploy during a run:** the old worker gets about a minute, and then ends the run. Its resources stay on record, so
+  the run can be destroyed by its id.
+- **Always on:** `plan: starter` in `render.yaml` ($7 a month). On the free plan the first call after 15 quiet minutes
+  waits about a minute.
+- **What it uses:** a run of 1000 cases and its destroy take about 60 MB of memory and 6 MB in the database. Runs are
+  deleted after 90 days.
+- **Uptime checks** should read `/version.json`. `/api/health` asks the database, which then never sleeps, and Neon's
+  free hours run out before the month does.

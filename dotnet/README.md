@@ -165,6 +165,8 @@ The JSON is contract version 3: [request](../public/schemas/arrange-request.v3.j
 
 ## Keys: callers on other computers
 
+Running it online is in [docs/DEPLOYMENT.md](../docs/DEPLOYMENT.md).
+
 ```csharp
 builder.Services.AddArranging(options => options.RequireKeys = true).Add<UserArranger>().SaveInPostgres(address);
 ```
