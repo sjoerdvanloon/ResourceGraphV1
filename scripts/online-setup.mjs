@@ -16,12 +16,19 @@ const fail = (message) => {
   process.exit(1);
 };
 
-/** The same host and database as the owner's, with the worker's role, and a checked certificate. */
+/** Neon's direct address with a checked certificate, also when the one through its connection pooler was copied. */
+export function directUrl(address) {
+  const url = new URL(address);
+  url.hostname = url.hostname.replace(/^(ep-[a-z0-9-]+)-pooler\./, "$1.");
+  url.search = "?sslmode=verify-full";
+  return url.toString();
+}
+
+/** The same host and database as the owner's, with the worker's role. */
 export function workerUrl(ownerUrl, password) {
-  const url = new URL(ownerUrl);
+  const url = new URL(directUrl(ownerUrl));
   url.username = ROLE;
   url.password = password;
-  url.search = "?sslmode=verify-full";
   return url.toString();
 }
 
@@ -33,7 +40,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const made = spawnSync("dotnet", ["run", "--project", "dotnet/samples/CaseManagement.Worker", "--", "--migrate"], {
     cwd: root,
     stdio: ["ignore", "inherit", "inherit"],
-    env: { ...process.env, ARRANGE_WORKER_PASSWORD: password },
+    env: { ...process.env, ARRANGE_MIGRATION_DATABASE_URL: directUrl(owner), ARRANGE_WORKER_PASSWORD: password },
   });
   if (made.status !== 0) fail("The database was not set up.");
   if (!tablesOnly) {
