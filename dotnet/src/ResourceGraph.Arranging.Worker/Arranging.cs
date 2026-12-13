@@ -206,8 +206,12 @@ internal sealed class ArrangeQueue(ArrangerRegistry registry, ArrangeRunner runn
         return store is not null && await store.FindAsync(id, ct) is { } saved ? new ArrangeRun(saved, store) : null;
     }
 
-    public async Task<IReadOnlyList<RunSummary>> ListAsync(int limit, CancellationToken ct) =>
-        store is not null ? await store.ListAsync(limit, ct) : [.. _runs.Values.OrderByDescending(r => r.CreatedAt).Take(limit).Select(r => r.Summary())];
+    public async Task<IReadOnlyList<RunSummary>> ListAsync(int limit, CancellationToken ct)
+    {
+        if (store is not null) return await store.ListAsync(limit, ct);
+        var destroys = _runs.Values.Where(r => r.Destroys is not null).ToLookup(r => r.Destroys);
+        return [.. _runs.Values.OrderByDescending(r => r.CreatedAt).Take(limit).Select(r => r.Summary(destroys[r.Id]))];
+    }
 
     /// <summary>Checks the request completely before anything is made, saves it, then queues it.</summary>
     public async Task<(Refusal? Refused, ArrangeRun? Run)> AddAsync(WireRequest request, CancellationToken ct)
@@ -221,6 +225,9 @@ internal sealed class ArrangeQueue(ArrangerRegistry registry, ArrangeRunner runn
         if (refused is not null) return (refused, null);
 
         var run = new ArrangeRun(request, items!, store);
+        // A client that sends the resources does not say which run made them, so look that up.
+        if (run.Destroying)
+            run.Destroys = request.Target!.RunId ?? _runs.Values.Where(r => r.Request.Environment == request.Environment && r.Made(run.Items)).MaxBy(r => r.CreatedAt)?.Id;
         var twice = new Refusal(409, [$"The request \"{request.RequestId}\" was already received; use another id."]);
         lock (_adding)
         {
@@ -233,6 +240,7 @@ internal sealed class ArrangeQueue(ArrangerRegistry registry, ArrangeRunner runn
             var added = false;
             try
             {
+                if (run.Destroying) run.Destroys ??= await store.MadeByAsync(request.Environment, [.. run.Items.Select(i => i.Saved())], ct);
                 // Not cancelled with the request: then it would be unclear whether the run is there.
                 added = await store.AddAsync(run.Saved(), [.. run.Items.Select(i => i.Saved())], CancellationToken.None);
                 if (!added) return (twice, null);

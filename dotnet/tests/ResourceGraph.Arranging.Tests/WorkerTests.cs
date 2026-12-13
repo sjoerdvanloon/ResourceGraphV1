@@ -160,6 +160,25 @@ public sealed class WorkerTests : IDisposable
         Assert.Equal(RunStatus.Destroyed, (await _client.DestroyAsync(arranged)).Status);
     }
 
+    private async Task<string[]> Listed() => [.. (await _http.GetFromJsonAsync<JsonObject>("api/arrange"))!["runs"]!.AsArray().Select(r => $"{r!["action"]} {r["status"]} {r["stillThere"]} {r["destroyedBy"]}".TrimEnd())];
+
+    [Fact]
+    public async Task The_list_says_what_a_later_destroy_left()
+    {
+        var arranged = (await _client.ArrangeAsync(Graph().Graph)).EnsureReady();
+        await _client.ArrangeAsync(Graph().Graph); // Another run of the same graph stays out of it.
+        Assert.Equal(["arrange ready 4", "arrange ready 4"], await Listed());
+
+        var group = arranged.Result.Resources.Single(r => r.Key == "support").ExternalId;
+        _api.OnDelete = id => id == group ? new InvalidOperationException("HTTP 423: locked") : null;
+        await _client.DestroyAsync(arranged);
+        Assert.Equal(["destroy failed", "arrange ready 4", $"arrange ready 1 {_started[2].RunId}"], await Listed());
+
+        _api.OnDelete = _ => null;
+        await _client.DestroyAsync(arranged);
+        Assert.Equal(["destroy destroyed", "destroy failed", "arrange ready 4", $"arrange ready 0 {_started[3].RunId}"], await Listed());
+    }
+
     [Fact]
     public async Task A_run_can_be_destroyed_by_id_and_streams_events_in_order()
     {

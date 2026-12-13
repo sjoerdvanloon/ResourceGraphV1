@@ -109,6 +109,9 @@ app.MapArranging();
 - A destroy goes the other way round: first what uses a resource, then the resource. When a delete fails, what it still
   uses stays. In `DeleteAsync` the final object has only the values `[ArrangeSets]` marks, without the secrets.
 - A delete should succeed when the resource is already gone, so a destroy can be sent again.
+- A destroy is a run of its own. The arrange run keeps its own result (`status` is how it ended); the list says what
+  is still there. `DestroyAsync` sends the resources, not the run id, so the worker looks up the newest run in that
+  environment that made all of them. A request that mixes the resources of several runs is not counted for any.
 
 ## Saving the runs in PostgreSQL
 
@@ -138,7 +141,7 @@ schema `arrange` and are made at the first start: `runs` (with the whole request
 | Call | What |
 | --- | --- |
 | `POST /api/arrange` | An arrange or destroy request. Checked completely first (400 with the reasons), then 202 with `runId`, `claim`, `events` and `watch`. A `requestId` that was already used gets 409 |
-| `GET /api/arrange?limit=50` | The newest runs: name, action, status, times and counts. The site reads this too |
+| `GET /api/arrange?limit=50` | The newest runs: name, action, status, times and counts. For an arrange run also `stillThere` (what it made and no later run deleted) and `destroyedBy` (the newest run that deleted some of it). The site reads this too |
 | `GET /api/arrange/{id}?wait=20` | The result so far, without secrets; waits up to 30 seconds for the end |
 | `POST /api/arrange/{id}/claim` | The result with its secrets, **once**, with the claim in the `X-Arrange-Claim` header |
 | `DELETE /api/arrange/{id}` | Destroys what that run made |

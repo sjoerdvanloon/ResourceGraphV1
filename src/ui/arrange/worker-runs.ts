@@ -1,7 +1,7 @@
 // "Saved by a worker" on the Runs page: the runs a C# worker keeps in its database, read when asked for.
 import { seconds } from "../../core/arrange/insights.ts";
 import { RUN_STATUS_LABELS, RUN_STATUS_TONES } from "../../core/arrange/requests.ts";
-import { DEFAULT_WORKER, eventsAddress, listAddress, parseWorkerRuns, workerAddress, type WorkerRun } from "../../core/arrange/worker.ts";
+import { DEFAULT_WORKER, destroyedLabel, eventsAddress, listAddress, parseWorkerRuns, workerAddress, type WorkerRun } from "../../core/arrange/worker.ts";
 import { el } from "../dom.ts";
 import { badge } from "./arrangements-page.ts";
 
@@ -61,6 +61,18 @@ export class WorkerRuns {
     }
   }
 
+  /** How the run ended and, when a later run destroyed it, that, with a way to open that run. */
+  #statusOf(worker: string, r: WorkerRun): HTMLElement[] {
+    const ended = r.status === "queued" ? badge("Waiting", "muted") : badge(RUN_STATUS_LABELS[r.status], RUN_STATUS_TONES[r.status]);
+    const label = destroyedLabel(r);
+    const by = r.destroyedBy;
+    if (!label || !by) return [ended];
+    const link = el("button", { class: "linklike", text: "Show the destroy", title: `Open the run that destroyed "${r.name}"`, attrs: { type: "button" } });
+    link.addEventListener("click", () => this.#open(eventsAddress(worker, by)));
+    // "Ready" would say it can be used; a failure is still worth seeing.
+    return [...(r.status === "ready" ? [] : [ended]), badge(label, r.stillThere ? "warning" : "muted"), link];
+  }
+
   #table(worker: string, runs: WorkerRun[]): HTMLElement {
     const head = el("tr", {}, ...["Action", "Run", "Environment", "Status", "Received", "Duration", "Resources"].map((h) => el("th", { text: h, attrs: { scope: "col" } })));
     const rows = runs.map((r) => {
@@ -72,7 +84,7 @@ export class WorkerRuns {
         el("td", {}, badge(r.action === "destroy" ? "Destroy" : "Arrange", r.action === "destroy" ? "warning" : "info")),
         el("td", {}, open),
         el("td", { text: r.environment }),
-        el("td", {}, r.status === "queued" ? badge("Waiting", "muted") : badge(RUN_STATUS_LABELS[r.status], RUN_STATUS_TONES[r.status])),
+        el("td", {}, el("div", { class: "worker-status" }, ...this.#statusOf(worker, r))),
         el("td", { text: new Date(r.createdAt).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) }),
         el("td", { text: r.durationMs === undefined ? "…" : seconds(r.durationMs) }),
         el("td", { class: "num", text: String(r.resources) }),

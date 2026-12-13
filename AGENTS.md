@@ -56,6 +56,8 @@ untouched. Static site, no server, no accounts, no secrets.
 - The site lists a worker's saved runs (`src/ui/arrange/worker-runs.ts`, pure part in `src/core/arrange/worker.ts`) and
   opens one through its event stream. It is kept in the browser as `worker-<run id>`, so opening it again adds no copy. A
   link only fills in an address; the page connects by itself only to a run the person chose in that list.
+- A destroy never changes the arrange run it takes down: `runs.destroys` on the destroy points at it, and the list
+  (`RunSummary.StillThere`, `DestroyedBy`) is counted from that. `destroys` is empty when the worker cannot tell.
 - `tests/fixtures/typed-request.v3.json` is read by both test suites: a change to the JSON must pass both
   (`npm run check` and `npm run check:dotnet`), and after release is a new version.
 - Rules that must keep holding, each with a test in `WorkerTests.cs`: a password reaches only the caller with the claim,

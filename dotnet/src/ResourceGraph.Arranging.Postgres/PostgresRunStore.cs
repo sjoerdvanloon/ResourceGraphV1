@@ -63,6 +63,12 @@ public sealed class PostgresRunStore : IRunStore, IAsyncDisposable
           body jsonb not null,            -- the whole event, format version 2
           primary key (run_id, seq)
         );
+        -- Added later, so these also work on a database that is already there.
+        alter table arrange.runs add column if not exists destroys uuid references arrange.runs (id) on delete set null;
+        create index if not exists runs_destroys on arrange.runs (destroys) where destroys is not null;
+        create index if not exists run_resources_external on arrange.run_resources (external_id);
+        update arrange.runs d set destroys = made.id from arrange.runs made
+          where d.destroys is null and d.action = 'destroy' and made.action = 'arrange' and d.request->'target'->>'runId' = replace(made.id::text, '-', '');
         """;
 
     /// <summary>Any fixed number: the lock that says a worker uses this database.</summary>
@@ -127,14 +133,15 @@ public sealed class PostgresRunStore : IRunStore, IAsyncDisposable
         await using var connection = await _db.OpenConnectionAsync(ct);
         await using var transaction = await connection.BeginTransactionAsync(ct);
         await using var insert = new NpgsqlCommand("""
-            insert into arrange.runs (id, request_id, action, name, environment, pipeline, status, created_at, request)
-            values ($1, $2, $3, $4, $5, $6, $7, $8, $9) on conflict (request_id) do nothing
+            insert into arrange.runs (id, request_id, action, name, environment, pipeline, status, created_at, request, destroys)
+            values ($1, $2, $3, $4, $5, $6, $7, $8, $9, (select id from arrange.runs where id = $10)) on conflict (request_id) do nothing
             """, connection, transaction)
         {
             Parameters =
             {
                 Of(Guid.Parse(run.Id)), Of(run.Request.RequestId), Of(Text(run.Request.Action)), Of(run.Request.Name), Of(run.Request.Environment), Of(run.Request.Scope.Pipeline),
                 Of(Text(run.Status)), Of(run.CreatedAt), Json(JsonSerializer.Serialize(run.Request, ArrangeJson.Options)),
+                new() { Value = run.Destroys is { } made ? Guid.Parse(made) : DBNull.Value, NpgsqlDbType = NpgsqlDbType.Uuid },
             },
         };
         if (await insert.ExecuteNonQueryAsync(ct) == 0) return false;
@@ -186,12 +193,12 @@ public sealed class PostgresRunStore : IRunStore, IAsyncDisposable
     {
         if (!Guid.TryParseExact(id, "N", out var run)) return null;
         await using var batch = _db.CreateBatch();
-        batch.BatchCommands.Add(new("select request, status, created_at, started_at, ended_at from arrange.runs where id = $1") { Parameters = { Of(run) } });
+        batch.BatchCommands.Add(new("select request, status, created_at, started_at, ended_at, destroys from arrange.runs where id = $1") { Parameters = { Of(run) } });
         batch.BatchCommands.Add(new("select key, kind, needs, name, external_id, set_values, started, status, error from arrange.run_resources where run_id = $1 order by position") { Parameters = { Of(run) } });
         batch.BatchCommands.Add(new("select body from arrange.run_events where run_id = $1 order by seq") { Parameters = { Of(run) } });
         await using var read = await batch.ExecuteReaderAsync(ct);
         if (!await read.ReadAsync(ct)) return null;
-        var head = new SavedRun(id, JsonSerializer.Deserialize<WireRequest>(read.GetString(0), ArrangeJson.Options)!, Enum.Parse<RunStatus>(read.GetString(1), ignoreCase: true), Time(read, 2)!.Value, Time(read, 3), Time(read, 4));
+        var head = new SavedRun(id, JsonSerializer.Deserialize<WireRequest>(read.GetString(0), ArrangeJson.Options)!, Enum.Parse<RunStatus>(read.GetString(1), ignoreCase: true), Time(read, 2)!.Value, Time(read, 3), Time(read, 4), Id(read, 5));
         var resources = new List<SavedResource>();
         await read.NextResultAsync(ct);
         while (await read.ReadAsync(ct))
@@ -203,14 +210,36 @@ public sealed class PostgresRunStore : IRunStore, IAsyncDisposable
         return new(head, resources, events);
     }
 
+    public async Task<string?> MadeByAsync(string environment, IReadOnlyList<SavedResource> resources, CancellationToken ct)
+    {
+        await using var command = _db.CreateCommand("""
+            select r.id from jsonb_array_elements($2) as x (t)
+            join arrange.run_resources m on m.external_id = t->>'externalId' and m.key = t->>'key' and m.kind = t->>'kind' and m.status = 'created'
+            join arrange.runs r on r.id = m.run_id and r.action = 'arrange' and r.environment = $1
+            group by r.id having count(*) = $3 order by r.created_at desc limit 1
+            """);
+        command.Parameters.Add(Of(environment));
+        command.Parameters.Add(Json(Rows(resources)));
+        command.Parameters.Add(Of(resources.Count));
+        return await command.ExecuteScalarAsync(ct) is Guid id ? id.ToString("N") : null;
+    }
+
     public async Task<IReadOnlyList<RunSummary>> ListAsync(int limit, CancellationToken ct)
     {
         await using var command = _db.CreateCommand("""
-            select r.id, r.request_id, r.name, r.action, r.status, r.environment, r.created_at, r.started_at, r.ended_at, c.resources, c.failed
+            select r.id, r.request_id, r.name, r.action, r.status, r.environment, r.created_at, r.started_at, r.ended_at, c.resources, c.failed,
+              case when r.action = 'arrange' then c.made - c.gone end, d.id
             from (select * from arrange.runs order by created_at desc limit $1) r
             cross join lateral (
-              select count(*)::integer as resources, (count(*) filter (where status in ('failed', 'skipped')))::integer as failed
-              from arrange.run_resources where run_id = r.id) c
+              select count(*)::integer as resources, (count(*) filter (where m.status in ('failed', 'skipped')))::integer as failed,
+                (count(*) filter (where m.status = 'created'))::integer as made, (count(*) filter (where m.status = 'created' and g.key is not null))::integer as gone
+              from arrange.run_resources m
+              left join (
+                select distinct x.key from arrange.runs t join arrange.run_resources x on x.run_id = t.id and x.status = 'deleted' where t.destroys = r.id) g on g.key = m.key
+              where m.run_id = r.id) c
+            left join lateral (
+              select t.id from arrange.runs t where t.destroys = r.id and exists (select from arrange.run_resources x where x.run_id = t.id and x.status = 'deleted')
+              order by t.created_at desc limit 1) d on true
             order by r.created_at desc
             """);
         command.Parameters.Add(Of(limit));
@@ -218,7 +247,7 @@ public sealed class PostgresRunStore : IRunStore, IAsyncDisposable
         var runs = new List<RunSummary>();
         while (await read.ReadAsync(ct))
             runs.Add(new(read.GetGuid(0).ToString("N"), read.GetString(1), String(read, 2), Enum.Parse<ArrangeAction>(read.GetString(3), ignoreCase: true), Enum.Parse<RunStatus>(read.GetString(4), ignoreCase: true), read.GetString(5),
-                Time(read, 6)!.Value, Time(read, 7), Time(read, 8), read.GetInt32(9), read.GetInt32(10)));
+                Time(read, 6)!.Value, Time(read, 7), Time(read, 8), read.GetInt32(9), read.GetInt32(10), read.IsDBNull(11) ? null : read.GetInt32(11), Id(read, 12)));
         return runs;
     }
 
@@ -266,5 +295,6 @@ public sealed class PostgresRunStore : IRunStore, IAsyncDisposable
     private static NpgsqlParameter Json(string value) => new() { Value = value, NpgsqlDbType = NpgsqlDbType.Jsonb };
 
     private static string? String(NpgsqlDataReader read, int column) => read.IsDBNull(column) ? null : read.GetString(column);
+    private static string? Id(NpgsqlDataReader read, int column) => read.IsDBNull(column) ? null : read.GetGuid(column).ToString("N");
     private static DateTimeOffset? Time(NpgsqlDataReader read, int column) => read.IsDBNull(column) ? null : read.GetFieldValue<DateTimeOffset>(column);
 }
