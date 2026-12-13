@@ -64,7 +64,7 @@ internal sealed class ArrangeRun
     public ArrangeRun(SavedHistory saved, IRunStore store)
     {
         (Request, _store, Id, Status) = (saved.Run.Request, store, saved.Run.Id, saved.Run.Status);
-        (CreatedAt, StartedAt, EndedAt) = (saved.Run.CreatedAt, saved.Run.StartedAt, saved.Run.EndedAt);
+        (CreatedAt, StartedAt, EndedAt, Destroys) = (saved.Run.CreatedAt, saved.Run.StartedAt, saved.Run.EndedAt, saved.Run.Destroys);
         Items = [.. saved.Resources.Select(r => new RunItem { Key = r.Key, Kind = r.Kind, Needs = r.Needs, Name = r.Name, ExternalId = r.ExternalId, Set = r.Set, Started = r.Started, Status = r.Status, Error = r.Error })];
         ByKey = Items.ToDictionary(i => i.Key);
         Restored = true;
@@ -87,12 +87,24 @@ internal sealed class ArrangeRun
     public DateTimeOffset? StartedAt { get; private set; }
     public DateTimeOffset? EndedAt { get; private set; }
     public bool Destroying => Request.Action == ArrangeAction.Destroy;
+    /// <summary>For a destroy: the run that made what it deletes, when the worker knows that run.</summary>
+    public string? Destroys { get; set; }
     /// <summary>The run ended and, when there is a store, was saved.</summary>
     public Task Finished => _finished.Task;
 
-    public SavedRun Saved() => new(Id, Request, Status, CreatedAt, StartedAt, EndedAt);
+    public SavedRun Saved() => new(Id, Request, Status, CreatedAt, StartedAt, EndedAt, Destroys);
 
-    public RunSummary Summary() => new(Id, Request.RequestId, Request.Name, Request.Action, Status, Request.Environment, CreatedAt, StartedAt, EndedAt, Items.Count, Items.Count(i => i.Status is ResourceStatus.Failed or ResourceStatus.Skipped));
+    /// <param name="destroys">The runs that destroy this one.</param>
+    public RunSummary Summary(IEnumerable<ArrangeRun> destroys)
+    {
+        var deleting = destroys.Where(d => d.Items.Any(i => i.Status == ResourceStatus.Deleted)).OrderByDescending(d => d.CreatedAt).ToList();
+        var gone = deleting.SelectMany(d => d.Items).Where(i => i.Status == ResourceStatus.Deleted).Select(i => i.Key).ToHashSet();
+        return new(Id, Request.RequestId, Request.Name, Request.Action, Status, Request.Environment, CreatedAt, StartedAt, EndedAt, Items.Count, Items.Count(i => i.Status is ResourceStatus.Failed or ResourceStatus.Skipped),
+            Destroying ? null : Items.Count(i => i.Status == ResourceStatus.Created && !gone.Contains(i.Key)), deleting.FirstOrDefault()?.Id);
+    }
+
+    /// <summary>This run made every one of these.</summary>
+    public bool Made(IReadOnlyList<RunItem> items) => !Destroying && items.All(i => i.ExternalId is not null && ByKey.GetValueOrDefault(i.Key) is { Status: ResourceStatus.Created } made && made.Kind == i.Kind && made.ExternalId == i.ExternalId);
 
     public void Start()
     {

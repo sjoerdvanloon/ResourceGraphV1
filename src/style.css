@@ -2322,6 +2322,13 @@ button.instance-row:hover {
   white-space: nowrap;
 }
 
+.worker-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+
 .worker-form {
   display: flex;
   flex-wrap: wrap;

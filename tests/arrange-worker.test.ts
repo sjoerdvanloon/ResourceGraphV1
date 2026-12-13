@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { eventsAddress, parseWorkerRuns, savedRunId, workerAddress } from "../src/core/arrange/worker.ts";
+import { destroyedLabel, eventsAddress, parseWorkerRuns, savedRunId, workerAddress } from "../src/core/arrange/worker.ts";
 
 const ID = "77816eef3c204c648ac6160143a33b77";
 const run = { runId: ID, requestId: "req-1", name: "Leave", action: "arrange", status: "ready", environment: "test-03", createdAt: "2026-12-12T09:00:00+00:00", startedAt: "2026-12-12T09:00:01+00:00", endedAt: "2026-12-12T09:00:03.5+00:00", resources: 4, failed: 0 };
@@ -20,6 +20,16 @@ test("worker: its list, without entries that make no sense", () => {
   assert.equal(waiting.name, "req-1");
   assert.equal(waiting.durationMs, undefined);
   for (const bad of [null, [], { runs: {} }, "x"]) assert.equal(parseWorkerRuns(bad), null);
+});
+
+test("worker: a run that a later run destroyed says so", () => {
+  const by = ID.replace("7", "0");
+  const label = (more: object) => destroyedLabel(parseWorkerRuns({ runs: [{ ...run, ...more }] })![0]);
+  assert.equal(label({ stillThere: 0, destroyedBy: by }), "Destroyed");
+  assert.equal(label({ stillThere: 3, destroyedBy: by }), "Partly destroyed, 3 left");
+  // Nothing destroyed, a worker that does not say, and what makes no sense.
+  for (const more of [{ stillThere: 4, destroyedBy: null }, {}, { stillThere: 0 }, { destroyedBy: by }, { stillThere: 0, destroyedBy: "../x" }]) assert.equal(label(more), null, JSON.stringify(more));
+  assert.equal(label({ action: "destroy", status: "destroyed", stillThere: 0, destroyedBy: by }), null);
 });
 
 test("worker: a run opened twice is kept once", () => {

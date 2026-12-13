@@ -84,7 +84,8 @@ developers, **Script**: the generic scenario simulator below.
   [/console-examples.html](public/console-examples.html).
 
 - **Saved by a worker** (Runs): the runs a C# worker keeps in PostgreSQL. Give its address (normally
-  `http://127.0.0.1:5310`), press Show runs and open one: it shows as it happened, or live when it still runs.
+  `http://127.0.0.1:5310`), press Show runs and open one: it shows as it happened, or live when it still runs. A run that a later run
+  destroyed says **Destroyed**, or how much is left, with a link to that run.
 
 ## The run bar
 

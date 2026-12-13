@@ -132,6 +132,42 @@ public sealed class PostgresTests : IAsyncLifetime
     private static List<JsonNode> Events(string stream) =>
         [.. stream.Split('\n').Where(l => l.StartsWith("data: [", StringComparison.Ordinal)).SelectMany(l => JsonNode.Parse(l[6..])!.AsArray()).Select(e => e!)];
 
+    private static async Task<string[]> Listed(Worker worker) => [.. (await worker.Http.GetFromJsonAsync<JsonObject>("api/arrange"))!["runs"]!.AsArray().Select(r => $"{r!["action"]} {r["status"]} {r["stillThere"]} {r["destroyedBy"]}".TrimEnd())];
+
+    [Fact]
+    public async Task The_list_says_what_was_destroyed_also_for_runs_from_before_it_did()
+    {
+        string[] listed;
+        await using (var first = new Worker(_database, _system))
+        {
+            await first.Client.ArrangeAsync(Graph().Graph, "By id");
+            var arranged = await first.Client.ArrangeAsync(Graph().Graph, "By its resources");
+            Assert.Equal(["arrange ready 4", "arrange ready 4"], await Listed(first));
+            await Destroy(first, first.Started[0].RunId);
+            await using (var other = new PostgresRunStore(_database))
+            {
+                // What a worker asks that no longer has the run in memory.
+                var made = arranged.Result.Resources.Select(r => new SavedResource(r.Key, r.Kind, [], r.Name, r.ExternalId, null, false, null, null)).ToList();
+                Assert.Equal(arranged.RunId, await other.MadeByAsync("test-03", made, default));
+                Assert.Equal(arranged.RunId, await other.MadeByAsync("test-03", made[..2], default));
+                Assert.Null(await other.MadeByAsync("test-04", made, default));
+                Assert.Null(await other.MadeByAsync("test-03", [.. made[..3], made[3] with { ExternalId = "another" }], default));
+            }
+            await first.Client.DestroyAsync(arranged);
+            listed = await Listed(first);
+            var byId = (string)(await first.Http.GetFromJsonAsync<JsonObject>("api/arrange"))!["runs"]![1]!["runId"]!;
+            Assert.Equal(["destroy destroyed", "destroy destroyed", $"arrange ready 0 {first.Started[2].RunId}", $"arrange ready 0 {byId}"], listed);
+        }
+
+        // A database from before the column: the destroy by id names its run in its request, the other one does not.
+        await Sql(_database, "alter table arrange.runs drop column destroys; drop index arrange.run_resources_external");
+        await using var second = new Worker(_database, _system);
+        Assert.Equal([listed[0], listed[1], "arrange ready 4", listed[3]], await Listed(second));
+        // Cleaning up may take the arrange run away before the run that destroyed it.
+        await Sql(_database, "delete from arrange.runs where action = 'arrange'");
+        Assert.Equal(listed[..2], await Listed(second));
+    }
+
     [Fact]
     public async Task After_a_crash_it_says_what_is_there_and_what_may_be()
     {
