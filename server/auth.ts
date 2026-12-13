@@ -5,7 +5,7 @@
 //   dev                                      POST: signs the developer in
 //   central, central/return, central/renew   the central sign-in's own
 //   signout                                  POST: ends the session here
-import { centralSettings, centralSignIn } from "@sjoerdvanloon/signinkit/central";
+import { centralSettings, centralSignIn, type CentralSignIn } from "@sjoerdvanloon/signinkit/central";
 import { cookieValue, DEV_COOKIE, devSignInEnabled, devToken, devTokenEmail, sameOrigin } from "@sjoerdvanloon/signinkit/server";
 
 export interface Person {
@@ -17,6 +17,8 @@ export interface Auth {
   /** Whether anyone can sign in here, and if not, the settings that are missing. */
   readonly on: boolean;
   readonly missing: string[];
+  /** For the admin's System page: the central sign-in or null, whether it is half set up, and the developer mode. */
+  readonly status: { central: CentralSignIn | null; partial: boolean; dev: boolean };
   /** Who sent this request, or null; and the cookies that renew the session. */
   person(request: Request): Promise<{ person: Person | null; cookies: string[] }>;
   /** Answers the routes above; null for another path. */
@@ -46,13 +48,14 @@ const to = (location: string, status: number, cookies: string[] = []) => {
 
 export function createAuth(env: NodeJS.ProcessEnv): Auth {
   const dev = devSignInEnabled(env);
-  const { options, missing } = centralSettings(env);
+  const { options, missing, partial } = centralSettings(env);
   const central = options && !missing.length ? centralSignIn({ ...options, paths: PATHS }) : null;
   const devHere = (url: URL) => dev && LOCAL.has(url.hostname);
 
   return {
     on: dev || central !== null,
     missing: dev ? [] : missing,
+    status: { central, partial, dev },
 
     async person(request) {
       if (devHere(new URL(request.url))) {

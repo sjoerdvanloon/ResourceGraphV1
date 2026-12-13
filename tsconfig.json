@@ -13,9 +13,10 @@
     "noEmit": true,
     "allowImportingTsExtensions": true,
     "verbatimModuleSyntax": true,
+    "resolveJsonModule": true,
     "erasableSyntaxOnly": true,
     "skipLibCheck": true,
     "isolatedModules": true
   },
-  "include": ["src", "server", "tests", "recorder", "vite.config.ts"]
+  "include": ["src", "server", "scripts/*.ts", "tests", "recorder", "vite.config.ts"]
 }

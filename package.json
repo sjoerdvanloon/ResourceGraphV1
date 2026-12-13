@@ -21,15 +21,22 @@
     "online:setup": "infisical run --env=prod -- node scripts/online-setup.mjs",
     "online:key": "infisical run --env=prod --silent -- node scripts/dotnet.mjs key",
     "online:settings:push": "infisical run --env=prod --silent -- node scripts/push-settings-to-vercel.mjs",
+    "errorlog:policy": "node scripts/errorlog-policy.ts",
+    "blueprint:export": "node scripts/blueprint-export.ts",
     "settings:check": "node scripts/check-settings.mjs",
     "sample": "node scripts/make-sample.mjs",
     "recorder": "node scripts/build-recorder.mjs",
     "schemas": "node scripts/write-schemas.mjs"
   },
   "dependencies": {
+    "@sjoerdvanloon/adminkit": "file:vendor/sjoerdvanloon-adminkit-0.1.2.tgz",
     "@sjoerdvanloon/appkeys": "file:vendor/sjoerdvanloon-appkeys-0.5.0.tgz",
+    "@sjoerdvanloon/blueprintkit": "file:vendor/sjoerdvanloon-blueprintkit-0.5.0.tgz",
+    "@sjoerdvanloon/errorlog": "file:vendor/sjoerdvanloon-errorlog-0.17.0.tgz",
+    "@sjoerdvanloon/healthkit": "file:vendor/sjoerdvanloon-healthkit-0.4.1.tgz",
     "@sjoerdvanloon/signinkit": "file:vendor/sjoerdvanloon-signinkit-0.14.0.tgz",
     "@sjoerdvanloon/ui": "file:vendor/sjoerdvanloon-ui-0.19.1.tgz",
+    "feedback-kit": "file:vendor/feedback-kit-0.16.0.tgz",
     "graphology": "^0.26.0",
     "pg": "^8.23.1",
     "sigma": "^4.0.6"

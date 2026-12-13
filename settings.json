@@ -68,6 +68,42 @@
       "description": "The site's own address: https://resourcegraph.sjoerdvanloon.nl. Not set: the address of the request"
     },
     {
+      "name": "FEEDBACK_SERVICE_URL",
+      "secret": false,
+      "hosted": "optional",
+      "description": "FeedbackKit's API: https://feedbackkit.sjoerdvanloon.nl/api/v1. With FEEDBACK_SECRET_KEY it shows the feedback dialog to signed-in people; without, it is off. Written to Infisical (prod) by LibraryTrackerV1's npm run register"
+    },
+    {
+      "name": "FEEDBACK_SECRET_KEY",
+      "secret": true,
+      "hosted": "optional",
+      "description": "This app's secret key at FeedbackKit (sk_…). Written by npm run register too"
+    },
+    {
+      "name": "ERRORLOG_ENDPOINT",
+      "secret": false,
+      "hosted": "optional",
+      "description": "ErrorLog's address for events: https://errorlog.sjoerdvanloon.nl/api/v1/events. With the other three ERRORLOG_ names the site reports its server errors; without, it does not. Written by npm run register too"
+    },
+    {
+      "name": "ERRORLOG_INGEST_TOKEN",
+      "secret": true,
+      "hosted": "optional",
+      "description": "This app's token at ErrorLog (elv1_…), which stops after a year. Written by npm run register too"
+    },
+    {
+      "name": "ERRORLOG_APPLICATION_ID",
+      "secret": false,
+      "hosted": "optional",
+      "description": "This app's id at ErrorLog. Written by npm run register too"
+    },
+    {
+      "name": "ERRORLOG_ENVIRONMENT",
+      "secret": false,
+      "hosted": "optional",
+      "description": "production: the environment ErrorLog files the errors under. Written by npm run register too"
+    },
+    {
       "name": "SIGNIN_DEV",
       "secret": false,
       "hosted": "forbidden",

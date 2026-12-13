@@ -92,8 +92,10 @@ code {
   flex: none;
 }
 
+#account,
 .account {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
 }
@@ -2476,4 +2478,20 @@ body.destroy-run .legend .destroy-only {
   body.run-open .graph-wrap {
     min-height: 70vh;
   }
+}
+
+/* The admin page. HealthKit's panel has its own colours: SjoerdUi's instead, so it follows light and dark. Set on the
+   shell, because the panel is in a shadow root that only inherited properties get into. */
+admin-shell {
+  --health-ink: var(--sj-ink);
+  --health-surface: var(--sj-surface);
+  --health-muted: var(--sj-muted);
+  --health-border: var(--sj-border);
+  --health-muted-surface: var(--sj-page);
+  --health-accent: var(--sj-surface);
+  --health-focus: var(--sj-accent);
+  --health-good: var(--sj-good, #1f7a4d);
+  --health-warning: var(--sj-warning, #9a6700);
+  --health-bad: var(--sj-bad, #b42318);
+  --health-shadow: none;
 }

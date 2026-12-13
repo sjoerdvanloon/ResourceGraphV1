@@ -120,14 +120,24 @@ untouched. The site is public and static; only the online worker's runs need a s
 
 `server/` is one Vercel function behind `/api/*`, and the same code inside `npm run dev` (`vite.config.ts`). It stays
 small: `app.ts` (the routes), `auth.ts` (SignInKit: the central sign-in online, the developer sign-in locally),
-`worker-keys.ts` (AppKeys), `database.ts` (the role `arrange_site`, which manages keys and cannot read a run).
+`worker-keys.ts` (AppKeys), `database.ts` (the role `arrange_site`, which manages keys and cannot read a run),
+`admin.ts` (the sections of `/admin`) and `modules.ts` (ErrorLog, FeedbackKit, HealthKit and BlueprintKit).
 `scripts/build-vercel.mjs` puts it with `dist/` into `.vercel/output`.
 
 To sign in locally, put this in `.env.local` (git-ignored): `SIGNIN_DEV=on`, `ARRANGE_URL` (a worker started with
 `ARRANGE_REQUIRE_KEYS=on`) and `ARRANGE_SITE_DATABASE_URL` (its database; any role that may write
 `arrange.app_keys`). Without them the site works and shows no sign-in.
 
-Rules, with tests in `tests/server.test.ts`: no key without a sign-in or for another site; the key only reads; the
+`/admin` is a page of its own (`admin.html`, `src/admin.ts`) with AdminKit's shell: **Keys** (AppKeys), **System** (health
+checks and building blocks), **Errors** (ErrorLog) and, once FeedbackKit is set up, **Feedback**. The page is static and
+holds no data; everything it shows comes from `/api/admin/*`, behind the sign-in. Whoever may sign in is an administrator.
+The keys the browser gets for itself ("Viewing on the site") are left out of the list.
+
+- A new route goes in `ROUTES` in `server/modules.ts`. Register ErrorLog's policy again after the deploy
+  (`npm run errorlog:policy` prints it), also after a new version in `package.json`: the release name has it.
+- After a change to what the site is built from: `npm run blueprint:export`, and commit `blueprint.json`.
+
+Rules, with tests in `tests/server.test.ts` and `tests/admin.test.ts`: no key without a sign-in or for another site; the key only reads; the
 developer sign-in never counts on a hosting platform; `/api/health` asks no database, so that can sleep.
 
 ## Commands
@@ -142,6 +152,8 @@ developer sign-in never counts on a hosting platform; `/api/health` asks no data
 | `npm run build` | `dist/` with `dist/version.json`, and `.vercel/output` (the site and its function) |
 | `npm run sample` | Rewrites `public/examples/sample.ndjson`; `tests/sample.test.ts` fails when it is out of date |
 | `npm run recorder` | Builds `public/recorder.mjs`, `arrange.mjs`, `arrange-contract.mjs` and `arrange-blueprint.mjs` (`MODULES` in `scripts/build-recorder.mjs`); `tests/recorder.test.ts` and `tests/arrange-runner.test.ts` fail when they are out of date |
+| `npm run errorlog:policy` | Prints what ErrorLog may expect from this release: routes, codes and the release name |
+| `npm run blueprint:export` | Writes `blueprint.json`, what the site is built from; `tests/admin.test.ts` fails when it is out of date |
 | `npm run schemas` | Writes the v2 schemas in `public/schemas/` from `contract.ts` and the v3 ones from `typed.ts` (the v1 files stay as published); `tests/arrange-contract.test.ts` fails when they are out of date |
 
 GitHub Actions is off for the owner's repos: `npm run check` is the gate. `.github/workflows/secrets.yml` (gitleaks)
@@ -337,11 +349,9 @@ The plan as first written:
   gets an AppKeys key (prefix `rgk_`, scopes `arrange:run`, `arrange:read`, `arrange:teardown`), kept in its own
   secrets store. A developer's local script that acts for a person can use AppReg's device code later, if that is ever
   needed.
-- **Once it has a server**, the app gets the owner's default modules: SignInKit with its developer mode (people sign in
-  to edit arrangements; the Google and ChatGPT sign-in only in production), ErrorLog (capture policy registered through
-  its API after each deploy), FeedbackKit and HealthKit (a health route that checks the database and the queue). Its
-  settings go to `.env.example` and Infisical, and its page and the integration matrix in ArchitectureV1 are updated in
-  the same piece of work.
+- **The owner's default modules** are in place (see "The server part"): SignInKit with its developer mode, ErrorLog,
+  FeedbackKit, HealthKit and BlueprintKit on AdminKit. When one is added or dropped, its page and the integration matrix
+  in ArchitectureV1 change in the same piece of work.
 
 ## Rules for changes
 
@@ -370,8 +380,8 @@ gets a preview; no hand deploy. `/version.json` is written at the end of the bui
 HealthKit 0.3 schema, commit from `VERCEL_GIT_COMMIT_SHA`, `Cache-Control: no-store`). After a push, check that the live
 `/version.json` names the pushed commit.
 
-Of the shared modules it uses SjoerdUi, SignInKit and AppKeys. FeedbackKit, ErrorLog, HealthKit, BlueprintKit and
-AppKeys' page to manage keys come next, now that it has a server part.
+Of the shared modules it uses SjoerdUi, SignInKit, AppKeys, AdminKit, ErrorLog, FeedbackKit, HealthKit and BlueprintKit.
+Not PerfDash: the server part only has a handful of short calls.
 
 ## User requirements
 

@@ -1,0 +1,1060 @@
+{
+  "contract": "blueprint/v1",
+  "app": "Resource Graph",
+  "environment": "source",
+  "scope": "static",
+  "release": {
+    "version": "0.1.0",
+    "commit": null,
+    "builtAt": null,
+    "platform": "vercel"
+  },
+  "generatedAt": null,
+  "blocks": [
+    {
+      "id": "hosting",
+      "kind": "hosting",
+      "label": "Site",
+      "importance": "core",
+      "modes": [
+        {
+          "id": "vercel",
+          "label": "Vercel (fra1): static pages and one function, deployed on every push to main",
+          "provider": "vercel",
+          "role": "prepared",
+          "steps": [
+            {
+              "id": "built",
+              "stage": "built",
+              "label": "Provider built",
+              "state": "done"
+            },
+            {
+              "id": "wired",
+              "stage": "wired",
+              "label": "Selectable through configuration",
+              "state": "done"
+            },
+            {
+              "id": "tested",
+              "stage": "tested",
+              "label": "Covered by automated tests",
+              "state": "done",
+              "evidence": {
+                "kind": "test",
+                "level": "local",
+                "ref": "tests/server.test.ts"
+              }
+            },
+            {
+              "id": "live",
+              "stage": "live",
+              "label": "Serves traffic",
+              "state": "unknown"
+            }
+          ],
+          "stage": "tested",
+          "next": {
+            "id": "live",
+            "stage": "live",
+            "label": "Serves traffic",
+            "state": "unknown"
+          }
+        },
+        {
+          "id": "local",
+          "label": "Locally: npm run dev",
+          "provider": "node",
+          "role": "active",
+          "steps": [
+            {
+              "id": "built",
+              "stage": "built",
+              "label": "Provider built",
+              "state": "done"
+            },
+            {
+              "id": "wired",
+              "stage": "wired",
+              "label": "Selectable through configuration",
+              "state": "done"
+            },
+            {
+              "id": "tested",
+              "stage": "tested",
+              "label": "Covered by automated tests",
+              "state": "done",
+              "evidence": {
+                "kind": "test",
+                "level": "local"
+              }
+            },
+            {
+              "id": "live",
+              "stage": "live",
+              "label": "Serves traffic",
+              "state": "unknown"
+            }
+          ],
+          "stage": "tested",
+          "next": {
+            "id": "live",
+            "stage": "live",
+            "label": "Serves traffic",
+            "state": "unknown"
+          }
+        }
+      ]
+    },
+    {
+      "id": "worker",
+      "kind": "jobs",
+      "label": "Worker that arranges and destroys (C#)",
+      "importance": "core",
+      "modes": [
+        {
+          "id": "render",
+          "label": "Online: Render (Frankfurt), in a container, for callers with a key",
+          "provider": "render",
+          "role": "prepared",
+          "steps": [
+            {
+              "id": "built",
+              "stage": "built",
+              "label": "Provider built",
+              "state": "done"
+            },
+            {
+              "id": "wired",
+              "stage": "wired",
+              "label": "Selectable through configuration",
+              "state": "done"
+            },
+            {
+              "id": "tested",
+              "stage": "tested",
+              "label": "Covered by automated tests",
+              "state": "done",
+              "evidence": {
+                "kind": "test",
+                "level": "local",
+                "ref": "dotnet/tests"
+              }
+            },
+            {
+              "id": "configured",
+              "stage": "configured",
+              "label": "Settings present",
+              "state": "unknown"
+            },
+            {
+              "id": "reachable",
+              "stage": "reachable",
+              "label": "Health check passes",
+              "state": "unknown",
+              "evidence": {
+                "kind": "health",
+                "checkId": "worker"
+              }
+            }
+          ],
+          "stage": "tested",
+          "next": {
+            "id": "configured",
+            "stage": "configured",
+            "label": "Settings present",
+            "state": "unknown"
+          }
+        },
+        {
+          "id": "local",
+          "label": "Locally: npm run worker, for this computer only",
+          "provider": "dotnet",
+          "role": "active",
+          "steps": [
+            {
+              "id": "built",
+              "stage": "built",
+              "label": "Provider built",
+              "state": "done"
+            },
+            {
+              "id": "wired",
+              "stage": "wired",
+              "label": "Selectable through configuration",
+              "state": "done"
+            },
+            {
+              "id": "tested",
+              "stage": "tested",
+              "label": "Covered by automated tests",
+              "state": "done",
+              "evidence": {
+                "kind": "test",
+                "level": "local",
+                "ref": "dotnet/tests"
+              }
+            },
+            {
+              "id": "live",
+              "stage": "live",
+              "label": "Serves traffic",
+              "state": "unknown"
+            }
+          ],
+          "stage": "tested",
+          "next": {
+            "id": "live",
+            "stage": "live",
+            "label": "Serves traffic",
+            "state": "unknown"
+          }
+        }
+      ],
+      "healthChecks": [
+        "worker"
+      ]
+    },
+    {
+      "id": "database",
+      "kind": "database",
+      "label": "Runs and keys",
+      "importance": "core",
+      "modes": [
+        {
+          "id": "neon",
+          "label": "Neon (resourcegraph); the site's role only manages keys",
+          "provider": "neon",
+          "role": "prepared",
+          "steps": [
+            {
+              "id": "built",
+              "stage": "built",
+              "label": "Provider built",
+              "state": "done"
+            },
+            {
+              "id": "wired",
+              "stage": "wired",
+              "label": "Selectable through configuration",
+              "state": "done"
+            },
+            {
+              "id": "tested",
+              "stage": "tested",
+              "label": "Covered by automated tests",
+              "state": "done",
+              "evidence": {
+                "kind": "test",
+                "level": "local",
+                "ref": "dotnet/tests"
+              }
+            },
+            {
+              "id": "configured",
+              "stage": "configured",
+              "label": "Settings present",
+              "state": "unknown"
+            },
+            {
+              "id": "reachable",
+              "stage": "reachable",
+              "label": "Health check passes",
+              "state": "unknown",
+              "evidence": {
+                "kind": "health",
+                "checkId": "database"
+              }
+            }
+          ],
+          "stage": "tested",
+          "next": {
+            "id": "configured",
+            "stage": "configured",
+            "label": "Settings present",
+            "state": "unknown"
+          }
+        },
+        {
+          "id": "docker",
+          "label": "Locally: PostgreSQL in Docker (compose.yaml)",
+          "provider": "postgres",
+          "role": "active",
+          "steps": [
+            {
+              "id": "built",
+              "stage": "built",
+              "label": "Provider built",
+              "state": "done"
+            },
+            {
+              "id": "wired",
+              "stage": "wired",
+              "label": "Selectable through configuration",
+              "state": "done"
+            },
+            {
+              "id": "tested",
+              "stage": "tested",
+              "label": "Covered by automated tests",
+              "state": "done",
+              "evidence": {
+                "kind": "test",
+                "level": "local",
+                "ref": "dotnet/tests"
+              }
+            },
+            {
+              "id": "live",
+              "stage": "live",
+              "label": "Serves traffic",
+              "state": "unknown"
+            }
+          ],
+          "stage": "tested",
+          "next": {
+            "id": "live",
+            "stage": "live",
+            "label": "Serves traffic",
+            "state": "unknown"
+          }
+        }
+      ],
+      "healthChecks": [
+        "database"
+      ]
+    },
+    {
+      "id": "keys",
+      "kind": "custom",
+      "label": "Keys for the online worker",
+      "importance": "feature",
+      "modes": [
+        {
+          "id": "appkeys",
+          "label": "AppKeys: made on /admin/api-keys, checked by the worker",
+          "provider": "appkeys",
+          "role": "active",
+          "steps": [
+            {
+              "id": "built",
+              "stage": "built",
+              "label": "Provider built",
+              "state": "done",
+              "evidence": {
+                "kind": "module",
+                "ref": "@sjoerdvanloon/appkeys@0.5.0"
+              }
+            },
+            {
+              "id": "wired",
+              "stage": "wired",
+              "label": "Selectable through configuration",
+              "state": "done"
+            },
+            {
+              "id": "tested",
+              "stage": "tested",
+              "label": "Covered by automated tests",
+              "state": "done",
+              "evidence": {
+                "kind": "test",
+                "level": "local",
+                "ref": "tests/admin.test.ts"
+              }
+            }
+          ],
+          "stage": "tested"
+        }
+      ],
+      "healthChecks": [
+        "database"
+      ]
+    },
+    {
+      "id": "sign-in",
+      "kind": "sign-in",
+      "label": "Sign-in",
+      "importance": "core",
+      "module": {
+        "name": "@sjoerdvanloon/signinkit",
+        "version": "0.14.0"
+      },
+      "modes": [
+        {
+          "id": "google",
+          "label": "Google",
+          "provider": "Google Identity Services",
+          "role": "unsupported",
+          "reason": "Online the central sign-in replaces Google directly",
+          "steps": [
+            {
+              "id": "built",
+              "stage": "built",
+              "label": "Provider built",
+              "state": "done",
+              "detail": "In SignInKit since 0.1.0",
+              "evidence": {
+                "kind": "module",
+                "ref": "@sjoerdvanloon/signinkit@0.14.0"
+              }
+            },
+            {
+              "id": "wired",
+              "stage": "wired",
+              "label": "Selectable through configuration",
+              "state": "todo"
+            },
+            {
+              "id": "tested",
+              "stage": "tested",
+              "label": "Covered by automated tests",
+              "state": "done",
+              "detail": "Unit tests in CI on Node with a self-made RSA key; never against Google itself, and not on Workers",
+              "evidence": {
+                "kind": "test",
+                "level": "ci"
+              }
+            }
+          ],
+          "stage": "built",
+          "next": {
+            "id": "wired",
+            "stage": "wired",
+            "label": "Selectable through configuration",
+            "state": "todo"
+          }
+        },
+        {
+          "id": "central",
+          "label": "Central sign-in (sign-in service)",
+          "provider": "Sign-in service",
+          "role": "prepared",
+          "steps": [
+            {
+              "id": "built",
+              "stage": "built",
+              "label": "Provider built",
+              "state": "done",
+              "detail": "In SignInKit since 0.10.0",
+              "evidence": {
+                "kind": "module",
+                "ref": "@sjoerdvanloon/signinkit@0.14.0"
+              }
+            },
+            {
+              "id": "wired",
+              "stage": "wired",
+              "label": "Selectable through configuration",
+              "state": "done"
+            },
+            {
+              "id": "tested",
+              "stage": "tested",
+              "label": "Covered by automated tests",
+              "state": "done",
+              "detail": "Unit tests in CI with a service and two apps in one process; tried by hand on staging with Spellenkast and ErrorLog",
+              "evidence": {
+                "kind": "test",
+                "level": "ci"
+              }
+            },
+            {
+              "id": "configured",
+              "stage": "configured",
+              "label": "Settings present",
+              "state": "unknown"
+            },
+            {
+              "id": "migrated",
+              "stage": "migrated",
+              "label": "Data copied and verified",
+              "state": "skipped",
+              "detail": "Sign-in keeps no data"
+            },
+            {
+              "id": "live",
+              "stage": "live",
+              "label": "Serves traffic",
+              "state": "unknown"
+            }
+          ],
+          "stage": "tested",
+          "next": {
+            "id": "configured",
+            "stage": "configured",
+            "label": "Settings present",
+            "state": "unknown"
+          }
+        },
+        {
+          "id": "chatgpt",
+          "label": "Sign in with ChatGPT (ChatGPT Sites)",
+          "provider": "ChatGPT Sites",
+          "location": "ChatGPT Sites",
+          "role": "unsupported",
+          "reason": "The site does not run on ChatGPT Sites",
+          "steps": [
+            {
+              "id": "built",
+              "stage": "built",
+              "label": "Provider built",
+              "state": "done",
+              "detail": "In SignInKit since 0.2.0",
+              "evidence": {
+                "kind": "module",
+                "ref": "@sjoerdvanloon/signinkit@0.14.0"
+              }
+            },
+            {
+              "id": "wired",
+              "stage": "wired",
+              "label": "Selectable through configuration",
+              "state": "todo"
+            },
+            {
+              "id": "tested",
+              "stage": "tested",
+              "label": "Covered by automated tests",
+              "state": "done",
+              "detail": "Unit tests in CI with made-up identity headers; not tried on ChatGPT Sites itself",
+              "evidence": {
+                "kind": "test",
+                "level": "ci"
+              }
+            }
+          ],
+          "stage": "built",
+          "next": {
+            "id": "wired",
+            "stage": "wired",
+            "label": "Selectable through configuration",
+            "state": "todo"
+          }
+        },
+        {
+          "id": "dev",
+          "label": "Developer sign-in",
+          "provider": "SignInKit",
+          "location": "Local development only",
+          "role": "prepared",
+          "steps": [
+            {
+              "id": "built",
+              "stage": "built",
+              "label": "Provider built",
+              "state": "done",
+              "detail": "In SignInKit since 0.1.0",
+              "evidence": {
+                "kind": "module",
+                "ref": "@sjoerdvanloon/signinkit@0.14.0"
+              }
+            },
+            {
+              "id": "wired",
+              "stage": "wired",
+              "label": "Selectable through configuration",
+              "state": "done"
+            },
+            {
+              "id": "tested",
+              "stage": "tested",
+              "label": "Covered by automated tests",
+              "state": "done",
+              "detail": "Unit tests in CI; tried by hand on 127.0.0.1 in Spellenkast and Arkham Horror 1987",
+              "evidence": {
+                "kind": "test",
+                "level": "ci"
+              }
+            },
+            {
+              "id": "configured",
+              "stage": "configured",
+              "label": "Settings present",
+              "state": "unknown"
+            },
+            {
+              "id": "migrated",
+              "stage": "migrated",
+              "label": "Data copied and verified",
+              "state": "skipped",
+              "detail": "Sign-in keeps no data"
+            },
+            {
+              "id": "live",
+              "stage": "live",
+              "label": "Serves traffic",
+              "state": "unknown"
+            }
+          ],
+          "stage": "tested",
+          "next": {
+            "id": "configured",
+            "stage": "configured",
+            "label": "Settings present",
+            "state": "unknown"
+          }
+        },
+        {
+          "id": "chatgpt-oidc",
+          "label": "Sign in with ChatGPT outside Sites",
+          "provider": "OpenAI",
+          "role": "planned",
+          "reason": "OpenAI offers it only to selected partners in a limited trial",
+          "steps": [
+            {
+              "id": "idea",
+              "stage": "idea",
+              "label": "Named in a plan",
+              "state": "done",
+              "evidence": {
+                "kind": "doc",
+                "ref": "https://github.com/sjoerdvanloon/SignInKitV1#plan"
+              }
+            }
+          ],
+          "stage": "idea"
+        },
+        {
+          "id": "github",
+          "label": "GitHub",
+          "provider": "GitHub",
+          "role": "planned",
+          "reason": "Added only when an app needs it",
+          "steps": [
+            {
+              "id": "idea",
+              "stage": "idea",
+              "label": "Named in a plan",
+              "state": "done",
+              "evidence": {
+                "kind": "doc",
+                "ref": "https://github.com/sjoerdvanloon/SignInKitV1#plan"
+              }
+            }
+          ],
+          "stage": "idea"
+        },
+        {
+          "id": "magic-link",
+          "label": "E-mail magic link",
+          "provider": "Host mail adapter",
+          "role": "planned",
+          "reason": "Added only when an app needs it; it needs a mail sender from the host",
+          "steps": [
+            {
+              "id": "idea",
+              "stage": "idea",
+              "label": "Named in a plan",
+              "state": "done",
+              "evidence": {
+                "kind": "doc",
+                "ref": "https://github.com/sjoerdvanloon/SignInKitV1#plan"
+              }
+            }
+          ],
+          "stage": "idea"
+        },
+        {
+          "id": "passkey",
+          "label": "Passkeys",
+          "provider": "WebAuthn",
+          "role": "planned",
+          "reason": "Added only when an app needs it",
+          "steps": [
+            {
+              "id": "idea",
+              "stage": "idea",
+              "label": "Named in a plan",
+              "state": "done",
+              "evidence": {
+                "kind": "doc",
+                "ref": "https://github.com/sjoerdvanloon/SignInKitV1#plan"
+              }
+            }
+          ],
+          "stage": "idea"
+        }
+      ],
+      "healthChecks": [
+        "signin-central",
+        "signin"
+      ],
+      "links": [
+        {
+          "label": "SignInKit",
+          "href": "https://github.com/sjoerdvanloon/SignInKitV1#readme"
+        }
+      ]
+    },
+    {
+      "id": "error-log",
+      "kind": "error-log",
+      "label": "Error log",
+      "importance": "feature",
+      "module": {
+        "name": "@sjoerdvanloon/errorlog",
+        "version": "0.17.0"
+      },
+      "modes": [
+        {
+          "id": "central",
+          "label": "Central ErrorLog service",
+          "provider": "vercel",
+          "location": "Vercel, production and staging projects",
+          "role": "prepared",
+          "steps": [
+            {
+              "id": "built",
+              "stage": "built",
+              "label": "Provider built",
+              "state": "done",
+              "detail": "In ErrorLog since 0.3.0; the capture client runs on Workers and Node",
+              "evidence": {
+                "kind": "module",
+                "ref": "@sjoerdvanloon/errorlog@0.17.0"
+              }
+            },
+            {
+              "id": "wired",
+              "stage": "wired",
+              "label": "Selectable through configuration",
+              "state": "done"
+            },
+            {
+              "id": "tested",
+              "stage": "tested",
+              "label": "Covered by automated tests",
+              "state": "done",
+              "detail": "Capture client, sanitizer, credentials and service API in npm test; readiness of the staging and production deployments checked by hand",
+              "evidence": {
+                "kind": "test",
+                "level": "ci"
+              }
+            },
+            {
+              "id": "configured",
+              "stage": "configured",
+              "label": "Settings present",
+              "state": "unknown"
+            },
+            {
+              "id": "reachable",
+              "stage": "reachable",
+              "label": "Health check passes",
+              "state": "unknown"
+            },
+            {
+              "id": "migrated",
+              "stage": "migrated",
+              "label": "Data copied and verified",
+              "state": "skipped",
+              "detail": "Each ErrorLog keeps its own incidents; nothing is copied"
+            },
+            {
+              "id": "live",
+              "stage": "live",
+              "label": "Serves traffic",
+              "state": "unknown"
+            }
+          ],
+          "stage": "tested",
+          "next": {
+            "id": "configured",
+            "stage": "configured",
+            "label": "Settings present",
+            "state": "unknown"
+          }
+        },
+        {
+          "id": "local-docker",
+          "label": "Local Docker ErrorLog service",
+          "provider": "docker",
+          "location": "Docker Compose on this machine (development only)",
+          "role": "prepared",
+          "steps": [
+            {
+              "id": "built",
+              "stage": "built",
+              "label": "Provider built",
+              "state": "done",
+              "detail": "In ErrorLog since 0.5.3; the capture client runs on Node",
+              "evidence": {
+                "kind": "module",
+                "ref": "@sjoerdvanloon/errorlog@0.17.0"
+              }
+            },
+            {
+              "id": "wired",
+              "stage": "wired",
+              "label": "Selectable through configuration",
+              "state": "todo",
+              "detail": "Not wired in this app"
+            }
+          ],
+          "stage": "built",
+          "next": {
+            "id": "wired",
+            "stage": "wired",
+            "label": "Selectable through configuration",
+            "state": "todo",
+            "detail": "Not wired in this app"
+          }
+        }
+      ],
+      "links": [
+        {
+          "label": "ErrorLog",
+          "href": "https://github.com/sjoerdvanloon/ErrorLogV1#readme"
+        }
+      ]
+    },
+    {
+      "id": "feedback",
+      "kind": "feedback",
+      "label": "Feedback",
+      "importance": "feature",
+      "module": {
+        "name": "feedback-kit",
+        "version": "0.16.0"
+      },
+      "modes": [
+        {
+          "id": "central",
+          "label": "Central FeedbackKit service",
+          "provider": "vercel",
+          "location": "Vercel (feedbackkit project, Neon PostgreSQL)",
+          "role": "prepared",
+          "steps": [
+            {
+              "id": "built",
+              "stage": "built",
+              "label": "Provider built",
+              "state": "done",
+              "detail": "In FeedbackKit since 0.3.0; runs on Node and Workers",
+              "evidence": {
+                "kind": "module",
+                "ref": "feedback-kit@0.16.0"
+              }
+            },
+            {
+              "id": "wired",
+              "stage": "wired",
+              "label": "Selectable through configuration",
+              "state": "done"
+            },
+            {
+              "id": "tested",
+              "stage": "tested",
+              "label": "Covered by automated tests",
+              "state": "done",
+              "detail": "Central service (registrations, tokens, per-app API), the app client and the Vercel host (vercel/app.mjs) in npm test, on in-memory stores and without a database",
+              "evidence": {
+                "kind": "test",
+                "level": "ci"
+              }
+            },
+            {
+              "id": "configured",
+              "stage": "configured",
+              "label": "Settings present",
+              "state": "unknown"
+            },
+            {
+              "id": "reachable",
+              "stage": "reachable",
+              "label": "Health check passes",
+              "state": "unknown"
+            },
+            {
+              "id": "migrated",
+              "stage": "migrated",
+              "label": "Data copied and verified",
+              "state": "unknown"
+            },
+            {
+              "id": "live",
+              "stage": "live",
+              "label": "Serves traffic",
+              "state": "unknown"
+            }
+          ],
+          "stage": "tested",
+          "next": {
+            "id": "configured",
+            "stage": "configured",
+            "label": "Settings present",
+            "state": "unknown"
+          }
+        },
+        {
+          "id": "embedded-postgres",
+          "label": "Embedded, PostgreSQL stores",
+          "provider": "postgresql",
+          "location": "The app's own database",
+          "role": "prepared",
+          "steps": [
+            {
+              "id": "built",
+              "stage": "built",
+              "label": "Provider built",
+              "state": "done",
+              "detail": "In FeedbackKit since 0.1.0; runs on Node and Workers",
+              "evidence": {
+                "kind": "module",
+                "ref": "feedback-kit@0.16.0"
+              }
+            },
+            {
+              "id": "wired",
+              "stage": "wired",
+              "label": "Selectable through configuration",
+              "state": "todo",
+              "detail": "Not wired in this app"
+            }
+          ],
+          "stage": "built",
+          "next": {
+            "id": "wired",
+            "stage": "wired",
+            "label": "Selectable through configuration",
+            "state": "todo",
+            "detail": "Not wired in this app"
+          }
+        },
+        {
+          "id": "embedded-memory",
+          "label": "Embedded, in memory",
+          "provider": "memory",
+          "location": "The app's own process",
+          "role": "prepared",
+          "steps": [
+            {
+              "id": "built",
+              "stage": "built",
+              "label": "Provider built",
+              "state": "done",
+              "detail": "In FeedbackKit since 0.1.0; runs on Node and Workers",
+              "evidence": {
+                "kind": "module",
+                "ref": "feedback-kit@0.16.0"
+              }
+            },
+            {
+              "id": "wired",
+              "stage": "wired",
+              "label": "Selectable through configuration",
+              "state": "todo",
+              "detail": "Not wired in this app"
+            }
+          ],
+          "stage": "built",
+          "next": {
+            "id": "wired",
+            "stage": "wired",
+            "label": "Selectable through configuration",
+            "state": "todo",
+            "detail": "Not wired in this app"
+          }
+        },
+        {
+          "id": "local-docker",
+          "label": "Local Docker FeedbackKit service",
+          "provider": "docker",
+          "location": "Docker Compose on this machine (development only)",
+          "role": "prepared",
+          "steps": [
+            {
+              "id": "built",
+              "stage": "built",
+              "label": "Provider built",
+              "state": "done",
+              "detail": "In FeedbackKit since 0.6.0; runs on Node",
+              "evidence": {
+                "kind": "module",
+                "ref": "feedback-kit@0.16.0"
+              }
+            },
+            {
+              "id": "wired",
+              "stage": "wired",
+              "label": "Selectable through configuration",
+              "state": "todo",
+              "detail": "Not wired in this app"
+            }
+          ],
+          "stage": "built",
+          "next": {
+            "id": "wired",
+            "stage": "wired",
+            "label": "Selectable through configuration",
+            "state": "todo",
+            "detail": "Not wired in this app"
+          }
+        }
+      ],
+      "links": [
+        {
+          "label": "FeedbackKit",
+          "href": "https://github.com/sjoerdvanloon/FeedbackKitV1#readme"
+        }
+      ]
+    },
+    {
+      "id": "health",
+      "kind": "health",
+      "label": "Health",
+      "importance": "feature",
+      "modes": [
+        {
+          "id": "healthkit",
+          "label": "HealthKit on /admin",
+          "provider": "healthkit",
+          "role": "active",
+          "steps": [
+            {
+              "id": "built",
+              "stage": "built",
+              "label": "Provider built",
+              "state": "done",
+              "evidence": {
+                "kind": "module",
+                "ref": "@sjoerdvanloon/healthkit@0.4.1"
+              }
+            },
+            {
+              "id": "wired",
+              "stage": "wired",
+              "label": "Selectable through configuration",
+              "state": "done"
+            },
+            {
+              "id": "tested",
+              "stage": "tested",
+              "label": "Covered by automated tests",
+              "state": "done",
+              "evidence": {
+                "kind": "test",
+                "level": "local",
+                "ref": "tests/admin.test.ts"
+              }
+            },
+            {
+              "id": "live",
+              "stage": "live",
+              "label": "Serves traffic",
+              "state": "unknown"
+            }
+          ],
+          "stage": "tested",
+          "next": {
+            "id": "live",
+            "stage": "live",
+            "label": "Serves traffic",
+            "state": "unknown"
+          }
+        }
+      ]
+    }
+  ]
+}
