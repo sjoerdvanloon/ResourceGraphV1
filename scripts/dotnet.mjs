@@ -7,7 +7,8 @@ const root = fileURLToPath(new URL("..", import.meta.url));
 const LOCAL = "postgres://resourcegraph:resourcegraph-local@127.0.0.1:55447/resourcegraph";
 const COMMANDS = {
   worker: ["run", "--project", "dotnet/samples/CaseManagement.Worker"],
-  key: ["run", "-v", "q", "--project", "dotnet/samples/CaseManagement.Worker", "--", "--new-key"],
+  // Release: a worker that is running from this folder keeps the files of the other build locked.
+  key: ["run", "-c", "Release", "-v", "q", "--project", "dotnet/samples/CaseManagement.Worker", "--", "--new-key"],
   test: ["test", "dotnet/ResourceGraph.Arranging.slnx"],
 };
 
@@ -29,4 +30,10 @@ if (!env.ARRANGE_DATABASE_URL) {
   }
   env.ARRANGE_DATABASE_URL = LOCAL;
 }
-process.exit(run("dotnet", [...COMMANDS[what], ...rest], env));
+if (what !== "key") process.exit(run("dotnet", [...COMMANDS[what], ...rest], env));
+// Often piped to the clipboard or a variable, so it writes the key or nothing there: a build error goes to the error stream.
+const made = spawnSync("dotnet", [...COMMANDS.key, ...rest], { cwd: root, stdio: ["inherit", "pipe", "inherit"], env, encoding: "utf8" });
+const key = made.status === 0 ? /^rgk_[A-Za-z0-9_-]{43}$/m.exec(made.stdout.replaceAll("\r", ""))?.[0] : undefined;
+if (key) console.log(key);
+else console.error(made.stdout || "No key was made.");
+process.exit(key ? 0 : 1);

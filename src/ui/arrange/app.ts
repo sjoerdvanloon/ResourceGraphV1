@@ -29,6 +29,7 @@ import type { GraphEvent, ResourceState } from "../../core/events.ts";
 import { makeRun, parseRunFile, type RunMeta, type RunStore, type StoredRun } from "../../core/runs.ts";
 import { IndexedDbArrangeStore } from "../arrange-store-idb.ts";
 import { byId } from "../dom.ts";
+import type { Session } from "../session.ts";
 import { ArrangementsPage } from "./arrangements-page.ts";
 import { BlueprintPage } from "./blueprint-page.ts";
 import { InsightsPage } from "./insights-page.ts";
@@ -68,6 +69,8 @@ export interface NowRunning {
 
 export interface ArrangeDeps {
   runStore: RunStore;
+  /** Who is signed in: the online worker's runs need that. */
+  session: Session;
   /** Loads a saved run into the run tools: from the start and playing (just received), or at its end. */
   openRun(id: string, play: boolean): Promise<void>;
   /** The run tools' list of saved runs changed. */

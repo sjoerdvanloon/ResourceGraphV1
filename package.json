@@ -9,7 +9,7 @@
   },
   "scripts": {
     "dev": "vite",
-    "build": "node scripts/check-settings.mjs && vite build && node scripts/write-version.mjs ResourceGraph dist",
+    "build": "node scripts/check-settings.mjs && vite build && node scripts/write-version.mjs ResourceGraph dist && node scripts/build-vercel.mjs",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
@@ -20,19 +20,25 @@
     "worker:key": "node scripts/dotnet.mjs key",
     "online:setup": "infisical run --env=prod -- node scripts/online-setup.mjs",
     "online:key": "infisical run --env=prod --silent -- node scripts/dotnet.mjs key",
+    "online:settings:push": "infisical run --env=prod --silent -- node scripts/push-settings-to-vercel.mjs",
     "settings:check": "node scripts/check-settings.mjs",
     "sample": "node scripts/make-sample.mjs",
     "recorder": "node scripts/build-recorder.mjs",
     "schemas": "node scripts/write-schemas.mjs"
   },
   "dependencies": {
+    "@sjoerdvanloon/appkeys": "file:vendor/sjoerdvanloon-appkeys-0.5.0.tgz",
+    "@sjoerdvanloon/signinkit": "file:vendor/sjoerdvanloon-signinkit-0.14.0.tgz",
     "@sjoerdvanloon/ui": "file:vendor/sjoerdvanloon-ui-0.19.0.tgz",
     "graphology": "^0.26.0",
+    "pg": "^8.23.1",
     "sigma": "^4.0.6"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
     "@types/node": "^22.20.8",
+    "@types/pg": "^8.23.1",
+    "esbuild": "^0.28.2",
     "eslint": "^10.16.0",
     "globals": "^17.15.0",
     "graphology-types": "^0.24.8",

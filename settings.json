@@ -1,5 +1,5 @@
 {
-  "about": "Every setting this repo reads. One list for scripts/check-settings.mjs and .env.example. hosted: 'required' = must be set where the site runs online, 'forbidden' = must not exist there, 'optional' otherwise. Values live in Infisical (project resourcegraph), never here. The site itself is static and reads no settings; the C# worker does.",
+  "about": "Every setting this repo reads. One list for scripts/check-settings.mjs, .env.example and npm run online:settings:push. hosted: 'required' = must be set on Vercel in production, 'forbidden' = must not exist there (the C# worker's, the owner's commands' and local ones), 'optional' otherwise. Values live in Infisical (project resourcegraph), never here.",
   "settings": [
     {
       "name": "ARRANGE_DATABASE_URL",
@@ -22,14 +22,56 @@
     {
       "name": "ARRANGE_URL",
       "secret": false,
-      "hosted": "forbidden",
-      "description": "The worker the C# demo sends its graph to. Not set: the one on this computer"
+      "hosted": "required",
+      "description": "The online worker: https://arrange.sjoerdvanloon.nl. The site shows its runs to whoever is signed in; the C# demo sends its graph there (not set: the worker on this computer)"
     },
     {
       "name": "ARRANGE_KEY",
       "secret": true,
       "hosted": "forbidden",
       "description": "The key the C# demo sends to a worker that needs one (rgk_…)"
+    },
+    {
+      "name": "ARRANGE_SITE_DATABASE_URL",
+      "secret": true,
+      "hosted": "required",
+      "description": "The worker's database for the site's server part, as the role arrange_site, which can only manage keys. Written to Infisical (prod) by npm run online:setup -- --site"
+    },
+    {
+      "name": "SIGNIN_ISSUER",
+      "secret": false,
+      "hosted": "required",
+      "description": "The central sign-in: https://auth.sjoerdvanloon.nl"
+    },
+    {
+      "name": "SIGNIN_APP",
+      "secret": false,
+      "hosted": "required",
+      "description": "This app's id at the central sign-in (SignInKitV1, service/apps.mjs): resourcegraph"
+    },
+    {
+      "name": "SIGNIN_SESSION_SECRET",
+      "secret": true,
+      "hosted": "required",
+      "description": "At least 32 random characters that sign this site's session cookie. Changing it signs everyone out. Made by npm run online:setup -- --site"
+    },
+    {
+      "name": "ALLOWED_EMAILS",
+      "secret": false,
+      "hosted": "required",
+      "description": "The addresses that may sign in, separated by commas"
+    },
+    {
+      "name": "APP_ORIGIN",
+      "secret": false,
+      "hosted": "optional",
+      "description": "The site's own address: https://resourcegraph.sjoerdvanloon.nl. Not set: the address of the request"
+    },
+    {
+      "name": "SIGNIN_DEV",
+      "secret": false,
+      "hosted": "forbidden",
+      "description": "on: the developer sign-in of npm run dev, without Google. Local only, in .env.local"
     }
   ]
 }
