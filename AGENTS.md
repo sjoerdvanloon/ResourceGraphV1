@@ -334,8 +334,8 @@ The plan as first written:
 - Controls are SjoerdUi elements (`@sjoerdvanloon/ui` 0.19.0, vendored in `vendor/` with its receipt and the
   distribution test `tests/vendor.test.ts`); plain buttons and fields use SjoerdUi's `--sj-*` tokens. To upgrade, copy
   the canonical archive another app pins for a tagged version, never an untagged one.
-- Settings: the site reads none; the worker reads `ARRANGE_DATABASE_URL` and `ARRANGE_REQUIRE_KEYS` (both optional). A new one goes into `settings.json` and `.env.example` in the same change; values would live in
-  Infisical (project `resourcegraph`). `.infisical.yaml` comes with the Infisical project (`docs/DEPLOYMENT.md`).
+- Settings: the site reads none; the worker reads `ARRANGE_DATABASE_URL` and `ARRANGE_REQUIRE_KEYS` (both optional). A new one goes into `settings.json` and `.env.example` in the same change; online values live in
+  Infisical (project `resourcegraph`, `prod`). `docs/DEPLOYMENT.md` says who writes which.
 - `npm run sample` after changing the simulator, then commit the new sample; `npm run recorder` after changing the
   recorder, the runner, `contract.ts` or `blueprint.ts`, then commit the built `public/*.mjs`; `npm run schemas` after
   changing the contract's schemas.

@@ -24,7 +24,7 @@ Every value lives in Infisical (EU cloud, project `resourcegraph`, environment `
 
 1. **Neon:** make the project `resourcegraph` in Frankfurt.
 2. **Infisical:** make the project `resourcegraph`. In `prod`, add `ARRANGE_MIGRATION_DATABASE_URL`: in Neon, **Connect**,
-   with **Connection pooling** off, and copy the connection string. Put the project's id in `.infisical.yaml`.
+   and copy the connection string. The project's id is in [`.infisical.yaml`](../.infisical.yaml).
 3. `npm run online:setup` makes the tables and the role `arrange_worker`, which can use the tables but not change them or
    make keys, and writes `ARRANGE_DATABASE_URL` to Infisical.
 4. **Render:** **New → Blueprint**, choose this repository, and paste `ARRANGE_DATABASE_URL` from Infisical.
