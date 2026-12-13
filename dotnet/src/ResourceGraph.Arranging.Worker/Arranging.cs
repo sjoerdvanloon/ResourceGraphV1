@@ -30,8 +30,13 @@ public sealed class ArrangingOptions
     /// <summary>The site that may read the event streams from a browser.</summary>
     public string WatchOrigin { get; set; } = "https://resourcegraph.sjoerdvanloon.nl";
     /// <summary>
-    /// Off: only this computer can use the worker, because results hold passwords and there is no sign-in yet. Turn it on
-    /// only with <c>app.MapArranging().RequireAuthorization()</c> and https in front.
+    /// On: any computer can use the worker, with a key (<see cref="ArrangeKey"/>) in the Authorization header. Needs a
+    /// store that has keys, and https in front.
+    /// </summary>
+    public bool RequireKeys { get; set; }
+    /// <summary>
+    /// Off: without <see cref="RequireKeys"/> only this computer can use the worker, because results hold passwords. Turn
+    /// it on only with a check of your own, such as <c>app.MapArranging().RequireAuthorization()</c>, and https in front.
     /// </summary>
     public bool AllowRemoteCallers { get; set; }
 }
@@ -78,10 +83,35 @@ public static class ArrangingExtensions
     public static RouteGroupBuilder MapArranging(this IEndpointRouteBuilder app)
     {
         var options = app.ServiceProvider.GetRequiredService<ArrangingOptions>();
+        var keys = app.ServiceProvider.GetService<IArrangeKeys>();
+        if (options.RequireKeys && keys is null) throw new InvalidOperationException("RequireKeys needs a store that has keys, such as SaveInPostgres.");
         var group = app.MapGroup("/api/arrange");
         group.AddEndpointFilter(async (context, next) =>
         {
             var http = context.HttpContext;
+            if (options.RequireKeys)
+            {
+                // A browser asks first whether it may send the key, without the key.
+                if (HttpMethods.IsOptions(http.Request.Method)) return await next(context);
+                IReadOnlyList<string>? rights = null;
+                try
+                {
+                    if (ArrangeKey.FromHeader(http.Request.Headers.Authorization.ToString()) is { } key) rights = await keys!.UseAsync(ArrangeKey.Hash(key), http.RequestAborted);
+                }
+                catch (Exception) when (!http.RequestAborted.IsCancellationRequested)
+                {
+                    AllowWatching(http, options);
+                    return Problem(503, "The worker cannot reach its database, so it cannot check the key. Nothing was done.");
+                }
+                if (rights is null)
+                {
+                    AllowWatching(http, options);
+                    http.Response.Headers.WWWAuthenticate = "Bearer";
+                    return Problem(401, "This worker needs a key in the Authorization header (\"Bearer rgk_…\"). There is none, or it is wrong, expired or revoked.");
+                }
+                http.Items[RightsItem] = rights;
+                return await next(context);
+            }
             // The host name too: otherwise a web page could reach a worker on this computer through a DNS name of its own.
             if (options.AllowRemoteCallers || IsLocal(http)) return await next(context);
             return Results.StatusCode(StatusCodes.Status403Forbidden);
@@ -95,6 +125,7 @@ public static class ArrangingExtensions
             try { request = await JsonSerializer.DeserializeAsync<WireRequest>(http.Request.Body, ArrangeJson.Options, http.RequestAborted); }
             catch (JsonException error) { return Problem(400, $"The request is not valid JSON for this contract{(error.Path is { Length: > 1 } path ? $" (at {path})" : "")}."); }
             if (request is null) return Problem(400, "A request is one JSON object.");
+            if (Missing(http, options, request.Action == ArrangeAction.Destroy ? ArrangeRights.Destroy : ArrangeRights.Run) is { } refused) return refused;
             return Accepted(http, options, await queue.AddAsync(request, http.RequestAborted));
         });
 
@@ -122,6 +153,7 @@ public static class ArrangingExtensions
 
         group.MapDelete("{id}", async (string id, ArrangeQueue queue, HttpContext http) =>
         {
+            if (Missing(http, options, ArrangeRights.Destroy) is { } refused) return refused;
             if (await queue.FindAsync(id, http.RequestAborted) is not { } run) return Results.NotFound();
             var request = new WireRequest { Action = ArrangeAction.Destroy, RequestId = $"req-{Guid.NewGuid():N}", Name = Cut($"Destroy {run.Request.Name ?? run.Request.RequestId}"), Scope = run.Request.Scope, Environment = run.Request.Environment, Target = new WireTarget(RunId: id) };
             return Accepted(http, options, await queue.AddAsync(request, http.RequestAborted));
@@ -154,12 +186,22 @@ public static class ArrangingExtensions
             catch (OperationCanceledException) { }
         });
 
-        group.MapMethods("{id}/events", [HttpMethods.Options], (HttpContext http) =>
-        {
-            AllowWatching(http, options);
-            return Results.NoContent();
-        });
+        foreach (var watched in new[] { "", "{id}/events" })
+            group.MapMethods(watched, [HttpMethods.Options], (HttpContext http) =>
+            {
+                AllowWatching(http, options);
+                return Results.NoContent();
+            });
         return group;
+    }
+
+    private const string RightsItem = "ResourceGraph.Arranging.Rights";
+
+    /// <summary>The answer when the caller's key does not have this right, or null when it may go on.</summary>
+    private static IResult? Missing(HttpContext http, ArrangingOptions options, string right)
+    {
+        if (!options.RequireKeys || http.Items[RightsItem] is IReadOnlyList<string> rights && rights.Contains(right)) return null;
+        return Problem(403, $"This key does not have the right \"{right}\".");
     }
 
     /// <summary>
@@ -220,7 +262,7 @@ public static class ArrangingExtensions
         if (origin != options.WatchOrigin && !(Uri.TryCreate(origin, UriKind.Absolute, out var uri) && IsLocalHost(uri.Host))) return;
         http.Response.Headers.AccessControlAllowOrigin = origin;
         http.Response.Headers.AccessControlAllowMethods = "GET, OPTIONS";
-        http.Response.Headers.AccessControlAllowHeaders = "Last-Event-ID, Cache-Control";
+        http.Response.Headers.AccessControlAllowHeaders = "Authorization, Last-Event-ID, Cache-Control";
         http.Response.Headers["Access-Control-Allow-Private-Network"] = "true";
     }
 

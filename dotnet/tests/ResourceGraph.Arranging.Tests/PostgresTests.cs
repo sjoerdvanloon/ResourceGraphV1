@@ -49,12 +49,12 @@ public sealed class PostgresTests : IAsyncLifetime
         public ArrangeClient Client { get; }
         public List<WireAccepted> Started { get; } = [];
 
-        public Worker(string database, ICaseApi api, double leaseSeconds = 30)
+        public Worker(string database, ICaseApi api, double leaseSeconds = 30, bool requireKeys = false)
         {
             _factory = new WebApplicationFactory<Program>().WithWebHostBuilder(b => b.UseSetting("ARRANGE_DATABASE_URL", database).ConfigureTestServices(s =>
             {
                 s.AddSingleton(api);
-                s.AddSingleton(new ArrangingOptions { RetryDelay = TimeSpan.FromMilliseconds(1), Lease = TimeSpan.FromSeconds(leaseSeconds) });
+                s.AddSingleton(new ArrangingOptions { RetryDelay = TimeSpan.FromMilliseconds(1), Lease = TimeSpan.FromSeconds(leaseSeconds), RequireKeys = requireKeys });
             }));
             Http = _factory.CreateClient();
             Client = new(Http, new("test-03", new("482")) { Started = Started.Add });
@@ -339,6 +339,75 @@ public sealed class PostgresTests : IAsyncLifetime
         var unwell = await ill.Http.GetAsync("api/health");
         Assert.Equal(HttpStatusCode.ServiceUnavailable, unwell.StatusCode);
         Assert.Equal("""{"service":"resourcegraph-worker","ready":false,"status":"unavailable"}""", await unwell.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
+    public async Task With_keys_a_caller_can_do_what_its_key_may()
+    {
+        await using var worker = new Worker(_database, _system, requireKeys: true);
+        // From another computer: the key is what counts.
+        worker.Http.DefaultRequestHeaders.Host = "arrange.example";
+        await using var store = new PostgresRunStore(_database);
+        async Task Use(params string[] rights) => worker.Http.DefaultRequestHeaders.Authorization = new("Bearer", await ArrangeKey.CreateAsync(store, "test", rights, DateTimeOffset.UtcNow.AddDays(1), "tests"));
+
+        var none = await worker.Http.GetAsync("api/arrange");
+        Assert.Equal(HttpStatusCode.Unauthorized, none.StatusCode);
+        Assert.Equal("Bearer", none.Headers.WwwAuthenticate.Single().Scheme);
+        worker.Http.DefaultRequestHeaders.Authorization = new("Bearer", ArrangeKey.New());
+        Assert.Contains("wrong, expired or revoked", (await Assert.ThrowsAsync<ArrangeException>(() => worker.Client.ArrangeAsync(Graph().Graph))).Message);
+
+        await Use(ArrangeRights.Read);
+        Assert.Contains("\"arrange:run\"", (await Assert.ThrowsAsync<ArrangeException>(() => worker.Client.ArrangeAsync(Graph().Graph))).Message);
+        Assert.Empty(_system.Ids);
+
+        await Use(ArrangeRights.Run);
+        var (graph, anna) = Graph();
+        var arranged = (await worker.Client.ArrangeAsync(graph)).EnsureReady();
+        Assert.NotNull(arranged.Get(anna).Password);
+        Assert.Contains("\"arrange:destroy\"", (await Assert.ThrowsAsync<ArrangeException>(() => worker.Client.DestroyAsync(arranged))).Message);
+        Assert.Equal(HttpStatusCode.Forbidden, (await worker.Http.DeleteAsync($"api/arrange/{arranged.RunId}")).StatusCode);
+
+        await Use(ArrangeRights.Read);
+        Assert.Contains("event: end", await worker.Http.GetStringAsync($"api/arrange/{arranged.RunId}/events"));
+        await Use(ArrangeRights.Destroy);
+        Assert.Equal(RunStatus.Destroyed, (await worker.Client.DestroyAsync(arranged)).Status);
+
+        Assert.True((long)(await Sql(_database, "select min(usage_count) from arrange.app_keys"))! > 0);
+        await Sql(_database, "update arrange.app_keys set revoked_at = now()");
+        Assert.Equal(HttpStatusCode.Unauthorized, (await worker.Http.GetAsync("api/arrange")).StatusCode);
+        await Sql(_database, "update arrange.app_keys set revoked_at = null, expires_at = now()");
+        Assert.Equal(HttpStatusCode.Unauthorized, (await worker.Http.GetAsync("api/arrange")).StatusCode);
+        await Sql(_database, "alter table arrange.app_keys rename to away");
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, (await worker.Http.GetAsync("api/arrange")).StatusCode);
+    }
+
+    [Fact]
+    public async Task With_keys_the_site_may_ask_and_hears_why_not()
+    {
+        await using var worker = new Worker(_database, _system, requireKeys: true);
+        foreach (var path in new[] { "api/arrange", "api/arrange/x/events" })
+            foreach (var (origin, open) in new[] { ("https://resourcegraph.sjoerdvanloon.nl", true), ("https://evil.example", false) })
+            {
+                using var ask = new HttpRequestMessage(HttpMethod.Options, path) { Headers = { { "Origin", origin }, { "Access-Control-Request-Headers", "authorization" } } };
+                var asked = await worker.Http.SendAsync(ask);
+                Assert.Equal((HttpStatusCode.NoContent, open), (asked.StatusCode, asked.Headers.TryGetValues("Access-Control-Allow-Headers", out var allowed) && allowed.Single().Contains("Authorization", StringComparison.Ordinal)));
+                using var get = new HttpRequestMessage(HttpMethod.Get, path) { Headers = { { "Origin", origin } } };
+                var refused = await worker.Http.SendAsync(get);
+                Assert.Equal((HttpStatusCode.Unauthorized, open), (refused.StatusCode, refused.Headers.Contains("Access-Control-Allow-Origin")));
+            }
+    }
+
+    [Fact]
+    public async Task A_key_has_the_format_of_AppKeys()
+    {
+        Assert.Matches("^rgk_[A-Za-z0-9_-]{43}$", ArrangeKey.New());
+        Assert.NotEqual(ArrangeKey.New(), ArrangeKey.New());
+        // From AppKeys 0.5.0: await hashKey("rgk_" + "a".repeat(43)).
+        Assert.Equal("945f5aedc50f052fdc414a7af6b78d5b8acffa86f7f3128b3705e516ef01e7b2", ArrangeKey.Hash("rgk_" + new string('a', 43)));
+        await using var store = new PostgresRunStore(_database);
+        await Assert.ThrowsAsync<ArgumentException>(() => ArrangeKey.CreateAsync(store, "x", ["arrange:everything"], DateTimeOffset.UtcNow.AddDays(1), "tests"));
+        await Assert.ThrowsAsync<ArgumentException>(() => ArrangeKey.CreateAsync(store, "x", [], DateTimeOffset.UtcNow.AddDays(1), "tests"));
+        await Assert.ThrowsAsync<ArgumentException>(() => ArrangeKey.CreateAsync(store, "x", [ArrangeRights.Read], DateTimeOffset.UtcNow, "tests"));
     }
 
     [Fact]

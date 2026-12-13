@@ -17,6 +17,7 @@
     "check": "npm run typecheck && npm run lint && node scripts/run-tests-strict.mjs && npm run build",
     "check:dotnet": "node scripts/dotnet.mjs test",
     "worker": "node scripts/dotnet.mjs worker",
+    "worker:key": "node scripts/dotnet.mjs key",
     "settings:check": "node scripts/check-settings.mjs",
     "sample": "node scripts/make-sample.mjs",
     "recorder": "node scripts/build-recorder.mjs",

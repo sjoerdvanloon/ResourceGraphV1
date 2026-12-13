@@ -18,7 +18,9 @@ public static class PostgresExtensions
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(keepDays, 1);
         var settings = PostgresRunStore.Settings(connection);
-        builder.Services.AddSingleton<IRunStore>(_ => new PostgresRunStore(settings, keepDays));
+        builder.Services.AddSingleton(_ => new PostgresRunStore(settings, keepDays));
+        builder.Services.AddSingleton<IRunStore>(s => s.GetRequiredService<PostgresRunStore>());
+        builder.Services.AddSingleton<IArrangeKeys>(s => s.GetRequiredService<PostgresRunStore>());
         return builder;
     }
 }
@@ -27,10 +29,10 @@ public static class PostgresExtensions
 /// The runs, their resources and their events in PostgreSQL. It keeps nothing in a database session, no lock either, so
 /// a database that sleeps when idle may drop the connections.
 /// </summary>
-public sealed class PostgresRunStore : IRunStore, IAsyncDisposable
+public sealed class PostgresRunStore : IRunStore, IArrangeKeys, IAsyncDisposable
 {
     /// <summary>Raise this with every change to <see cref="Schema"/>: a database that already has it is left alone.</summary>
-    private const int SchemaVersion = 1;
+    private const int SchemaVersion = 2;
 
     private const string Schema = """
         create schema if not exists arrange;
@@ -80,6 +82,20 @@ public sealed class PostgresRunStore : IRunStore, IAsyncDisposable
           where d.destroys is null and d.action = 'destroy' and made.action = 'arrange' and d.request->'target'->>'runId' = replace(made.id::text, '-', '');
         -- Until then an unfinished run is the worker's that has it in memory.
         alter table arrange.runs add column if not exists held_until timestamptz;
+        -- The table AppKeys' hostTableSql makes, with created_by as its owner column.
+        create table if not exists arrange.app_keys (
+          id uuid primary key default gen_random_uuid(),
+          created_by text not null,
+          name text check (length(name) between 1 and 100),
+          key_hash text not null unique check (key_hash ~ '^[a-f0-9]{64}$'),
+          key_prefix text,
+          scopes text[],
+          expires_at timestamptz,
+          revoked_at timestamptz,
+          created_at timestamptz not null default now(),
+          last_used_at timestamptz,
+          usage_count bigint not null default 0
+        );
         delete from arrange.schema_version;
         """;
 
@@ -328,6 +344,20 @@ public sealed class PostgresRunStore : IRunStore, IAsyncDisposable
             """);
         command.Parameters.Add(Of(_keepDays));
         return await command.ExecuteNonQueryAsync(ct);
+    }
+
+    public async Task<IReadOnlyList<string>?> UseAsync(string hash, CancellationToken ct)
+    {
+        await using var command = _db.CreateCommand("update arrange.app_keys set last_used_at = now(), usage_count = usage_count + 1 where key_hash = $1 and revoked_at is null and (expires_at is null or expires_at > now()) returning coalesce(scopes, '{}')");
+        command.Parameters.Add(Of(hash));
+        return await command.ExecuteScalarAsync(ct) as string[];
+    }
+
+    public async Task AddAsync(string name, string hash, string prefix, IReadOnlyList<string> rights, DateTimeOffset expires, string createdBy, CancellationToken ct)
+    {
+        await using var command = _db.CreateCommand("insert into arrange.app_keys (name, key_hash, key_prefix, scopes, expires_at, created_by) values ($1, $2, $3, $4, $5, $6)");
+        foreach (var value in new[] { Of(name), Of(hash), Of(prefix), Of(rights.ToArray()), Of(expires.ToUniversalTime()), Of(createdBy) }) command.Parameters.Add(value);
+        await command.ExecuteNonQueryAsync(ct);
     }
 
     public ValueTask DisposeAsync() => _db.DisposeAsync();
