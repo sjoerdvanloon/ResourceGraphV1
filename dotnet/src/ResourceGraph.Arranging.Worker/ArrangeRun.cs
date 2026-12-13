@@ -91,6 +91,13 @@ internal sealed class ArrangeRun
     public string? Destroys { get; set; }
     /// <summary>The run ended and, when there is a store, was saved.</summary>
     public Task Finished => _finished.Task;
+    /// <summary>Another worker ended this run, because this one was not heard of for too long. Nothing more may be made.</summary>
+    public bool Lost { get; private set; }
+    /// <summary>Something happened that is not in the store yet.</summary>
+    public bool Unsaved
+    {
+        get { lock (_lock) return _store is not null && (_unsaved.Count > 0 || _events.Count != _savedEvents || Status != _savedStatus); }
+    }
 
     public SavedRun Saved() => new(Id, Request, Status, CreatedAt, StartedAt, EndedAt, Destroys);
 
@@ -159,9 +166,12 @@ internal sealed class ArrangeRun
             }
             try
             {
-                await _store.SaveAsync(run, [.. changed.Values], _savedEvents, events, ct);
-                _savedEvents += events.Length;
-                _savedStatus = run.Status;
+                if (!await _store.SaveAsync(run, [.. changed.Values], _savedEvents, events, ct)) Lost = true;
+                lock (_lock)
+                {
+                    _savedEvents += events.Length;
+                    _savedStatus = run.Status;
+                }
             }
             catch
             {
@@ -246,7 +256,10 @@ internal sealed class ArrangeRun
         }
     }
 
-    /// <summary>The events after <paramref name="from"/>: those there are, then each new batch, until the run ends.</summary>
+    /// <summary>
+    /// The events after <paramref name="from"/>: those there are, then each new batch, until the run ends. For a run that
+    /// another worker has only those there are.
+    /// </summary>
     public async IAsyncEnumerable<(int Last, string[] Lines)> ReadEvents(int from, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
     {
         var at = from;
@@ -267,7 +280,7 @@ internal sealed class ArrangeRun
                 at += lines.Length;
                 yield return (at, lines);
             }
-            else if (ended) yield break;
+            else if (ended || Restored) yield break;
             else await changed.WaitAsync(ct);
         }
     }

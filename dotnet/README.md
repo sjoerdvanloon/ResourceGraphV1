@@ -126,15 +126,19 @@ schema `arrange` and are made at the first start: `runs` (with the whole request
 - **After a restart** every run is still there: the result, the events for the live view, and `DELETE` by run id.
 - **On record before it is made.** A resource is saved before the arranger is called and again right after. So when the
   worker dies, you still know what was made, and what *may* have been made (the calls in flight at that moment).
-- **A run the worker stopped in is not continued.** It is marked as failed at the next start, because its caller and its
+- **A run the worker stopped in is not continued.** Another worker, or the same one after a restart, marks it as
+  failed once it was not heard of for 30 seconds (`ArrangingOptions.Lease`), because its caller and its
   passwords are gone. Destroy it by its id and arrange again. A call that was in flight has no id on record, so a destroy
   cannot reach it: look for the run's tag in the test environment.
 - **No database, nothing new.** When a save fails, the worker makes nothing more, and refuses new runs with a 503. What
   was just made is still handed over, and saved as soon as it can be.
 - **Passwords are never saved.** They are only in memory, until the caller collects them.
-- **One worker per database.** A second one does not start, because each would end the other's runs. That uses a lock
-  on one open connection, so give it a direct address, not a transaction pooler.
-- Nothing is deleted by itself. To clean up: `delete from arrange.runs where created_at < now() - interval '90 days'`.
+- **A new version can start next to the old one**, as hosts do when they deploy. A run stays with the worker that started
+  it; that worker says so in the database every 10 seconds while it has runs. The new one shows such a run, but cannot
+  hand over its passwords, so don't deploy while a test pipeline is arranging.
+- **The database may sleep.** Without runs the worker does not touch it, and it keeps no lock or connection open.
+- **Runs older than 90 days are deleted**, once a day (`SaveInPostgres(address, keepDays: 90)`). A run that still has
+  resources there stays, because it is the only record of them.
 
 ## The API
 
@@ -146,6 +150,7 @@ schema `arrange` and are made at the first start: `runs` (with the whole request
 | `POST /api/arrange/{id}/claim` | The result with its secrets, **once**, with the claim in the `X-Arrange-Claim` header |
 | `DELETE /api/arrange/{id}` | Destroys what that run made |
 | `GET /api/arrange/{id}/events` | The events as they happen (server-sent events), which the site reads |
+| `GET /api/health` | With `app.MapArrangingHealth("name")`: `{service, ready, status}` for anyone, 503 when the database does not answer. It asks at most once per 15 seconds. A host that checks all the time should use another address, or the database never sleeps |
 
 The JSON is contract version 3: [request](../public/schemas/arrange-request.v3.json),
 [result](../public/schemas/arrange-result.v3.json). Both the C# tests and the site's tests read

@@ -51,8 +51,14 @@ untouched. Static site, no server, no accounts, no secrets.
   objects. `dotnet/src/ResourceGraph.Arranging.Worker`: `ArrangeRunner.cs` (the order, slots, retries, events),
   `ArrangeRun.cs` (state, the claim, cleaning secrets out of texts), `Arranging.cs` (set-up, endpoints, the queue).
 - `dotnet/src/ResourceGraph.Arranging.Postgres` is the one `IRunStore` (`RunStore.cs` in the worker): the schema
-  `arrange`, made at start with `create … if not exists`. A change to a table needs a step there that also works on an
-  existing database. Without a store the worker keeps its runs in memory.
+  `arrange`, made at start. A change to a table needs a step in `Schema` that also works on an existing database, and a
+  higher `SchemaVersion`: a database that has the version is not touched, because changing tables next to a worker that
+  is still saving can deadlock. Queries use the tables in the order `runs`, `run_resources`, `run_events`. Without a store the worker keeps its runs in memory.
+- Two workers may share a database for a while (a deploy starts the new one first). An unfinished run belongs to the
+  worker that has it in memory until `runs.held_until` (`ArrangingOptions.Lease`, renewed by `KeepAsync`); after that
+  `TakeOverAsync` lets another one end it, and `SaveAsync` tells the first one, which then makes nothing more. Keep
+  nothing in a database session (no session locks, no LISTEN) and don't query on a timer while there are no runs: Neon
+  sleeps after 5 idle minutes and drops both.
 - The site lists a worker's saved runs (`src/ui/arrange/worker-runs.ts`, pure part in `src/core/arrange/worker.ts`) and
   opens one through its event stream. It is kept in the browser as `worker-<run id>`, so opening it again adds no copy. A
   link only fills in an address; the page connects by itself only to a run the person chose in that list.
@@ -64,7 +70,8 @@ untouched. Static site, no server, no accounts, no secrets.
   once, and never an event, a log, a plain GET or the site; only `ArrangeRetryException` is retried; nothing is made
   before the whole request is checked; without sign-in only this computer may call, by address and by host name.
 - And in `PostgresTests.cs`: a resource is on record before its arranger is called; when that save fails it is not
-  called; no password is in the database; a run the worker stopped in is ended at the next start, never continued.
+  called; no password is in the database; a run whose worker is gone is ended, never continued; one whose worker is still there
+  is left alone; `CleanAsync` never deletes a run whose resources are still there.
 
 ## Arrange and authoring (later)
 
@@ -257,8 +264,8 @@ its runs in PostgreSQL. The site itself stays a static page and keeps its own ru
 other computers, shared resources between runs, and the same API for blueprints (version 2). Choices that changed the plan below:
 
 - The workers are C#, because the code that makes things shares the caller's classes. JobKit and AppKeys are TypeScript
-  kits and cannot run inside it. The worker has one process per database (an advisory lock) and ends interrupted runs
-  instead of resuming them, so it needs no leases; several workers on one database would. For callers on other
+  kits and cannot run inside it. A run stays with the worker that started it (a lease), and interrupted runs are ended
+  instead of resumed. For callers on other
   computers it would check keys in the AppKeys format itself, or sit behind a small TypeScript front that uses the kit.
 - Its tables are `arrange.runs`, `arrange.run_resources` and `arrange.run_events` (`PostgresRunStore.cs`), not the ones
   below. Secrets in a result go through the one-time claim and are never stored: a restart before the claim loses the
