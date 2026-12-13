@@ -49,12 +49,12 @@ public sealed class PostgresTests : IAsyncLifetime
         public ArrangeClient Client { get; }
         public List<WireAccepted> Started { get; } = [];
 
-        public Worker(string database, ICaseApi api)
+        public Worker(string database, ICaseApi api, double leaseSeconds = 30)
         {
             _factory = new WebApplicationFactory<Program>().WithWebHostBuilder(b => b.UseSetting("ARRANGE_DATABASE_URL", database).ConfigureTestServices(s =>
             {
                 s.AddSingleton(api);
-                s.AddSingleton(new ArrangingOptions { RetryDelay = TimeSpan.FromMilliseconds(1) });
+                s.AddSingleton(new ArrangingOptions { RetryDelay = TimeSpan.FromMilliseconds(1), Lease = TimeSpan.FromSeconds(leaseSeconds) });
             }));
             Http = _factory.CreateClient();
             Client = new(Http, new("test-03", new("482")) { Started = Started.Add });
@@ -160,7 +160,7 @@ public sealed class PostgresTests : IAsyncLifetime
         }
 
         // A database from before the column: the destroy by id names its run in its request, the other one does not.
-        await Sql(_database, "alter table arrange.runs drop column destroys; drop index arrange.run_resources_external");
+        await Sql(_database, "drop table arrange.schema_version; alter table arrange.runs drop column destroys; drop index arrange.run_resources_external");
         await using var second = new Worker(_database, _system);
         Assert.Equal([listed[0], listed[1], "arrange ready 4", listed[3]], await Listed(second));
         // Cleaning up may take the arrange run away before the run that destroyed it.
@@ -178,7 +178,7 @@ public sealed class PostgresTests : IAsyncLifetime
             id = first.Started[0].RunId;
         }
         // As the database looks when the worker dies while it makes "leave": "case" was not begun.
-        await Sql(_database, "update arrange.runs set status = 'running', ended_at = null; update arrange.run_resources set status = null, external_id = null, set_values = null where key in ('leave', 'case'); update arrange.run_resources set started = false where key = 'case'");
+        await Sql(_database, "update arrange.runs set status = 'running', ended_at = null, held_until = now(); update arrange.run_resources set status = null, external_id = null, set_values = null where key in ('leave', 'case'); update arrange.run_resources set started = false where key = 'case'");
 
         await using var second = new Worker(_database, _system);
         var result = await Wait(second, id);
@@ -234,15 +234,117 @@ public sealed class PostgresTests : IAsyncLifetime
         Assert.Equal(RunStatus.Destroyed, (await worker.Client.DestroyAsync(arranged)).Status);
     }
 
+    /// <summary>While "anna" is being made, "support" is there and "leave" comes next to it.</summary>
+    private static async Task BothOthersMade(Worker worker)
+    {
+        for (var attempt = 0; attempt < 100 && (await Listed(worker))[0] != "arrange running 2"; attempt++) await Task.Delay(50);
+        Assert.Equal(["arrange running 2"], await Listed(worker));
+    }
+
     [Fact]
-    public async Task A_request_id_stays_used_and_a_database_has_one_worker()
+    public async Task A_new_version_starts_next_to_the_old_one_and_leaves_its_run_alone()
+    {
+        TaskCompletionSource reached = new(), go = new();
+        await using var old = new Worker(_database, new OnUser(_system, async () => { reached.TrySetResult(); await go.Task; }), leaseSeconds: 0.6);
+        var sent = await old.Http.PostAsJsonAsync("api/arrange", new WireRequest { Action = ArrangeAction.Arrange, RequestId = "long", Scope = new("482"), Environment = "test-03", Graph = Graph().Graph.ToWire() }, ArrangeJson.Options);
+        var run = (await sent.Content.ReadFromJsonAsync<WireAccepted>(ArrangeJson.Options))!;
+        await reached.Task;
+
+        await using var next = new Worker(_database, _system, leaseSeconds: 0.6);
+        await BothOthersMade(next);
+        await Task.Delay(1_500); // Longer than the lease: the old worker keeps saying that the run is its own.
+        Assert.Equal(["arrange running 2"], await Listed(next));
+        var early = await next.Http.GetStringAsync($"api/arrange/{run.RunId}/events");
+        Assert.Contains("call.started", early);
+        Assert.DoesNotContain("event: end", early); // So the browser comes back for the rest.
+        Assert.Equal(HttpStatusCode.Conflict, (await next.Http.DeleteAsync($"api/arrange/{run.RunId}")).StatusCode);
+
+        var waiting = Wait(next, run.RunId);
+        go.SetResult();
+        Assert.Equal(RunStatus.Ready, (await waiting).Status);
+        Assert.Contains("event: end", await next.Http.GetStringAsync($"api/arrange/{run.RunId}/events"));
+    }
+
+    [Fact]
+    public async Task A_database_that_is_up_to_date_is_not_locked_at_start()
+    {
+        await using (var first = new PostgresRunStore(_database)) await first.OpenAsync(TimeSpan.FromSeconds(30), default);
+        // As a save of the old worker that is halfway.
+        await using var connection = new NpgsqlConnection(_database);
+        await connection.OpenAsync();
+        await using var transaction = await connection.BeginTransactionAsync();
+        await using (var save = new NpgsqlCommand("select * from arrange.runs for update", connection, transaction)) await save.ExecuteNonQueryAsync();
+        await using var second = new PostgresRunStore(_database);
+        await second.OpenAsync(TimeSpan.FromSeconds(30), default).WaitAsync(TimeSpan.FromSeconds(5));
+    }
+
+    [Fact]
+    public async Task A_worker_that_was_away_too_long_makes_nothing_more()
+    {
+        TaskCompletionSource reached = new(), go = new();
+        await using var slow = new Worker(_database, new OnUser(_system, async () => { reached.TrySetResult(); await go.Task; }));
+        var sent = await slow.Http.PostAsJsonAsync("api/arrange", new WireRequest { Action = ArrangeAction.Arrange, RequestId = "away", Scope = new("482"), Environment = "test-03", Graph = Graph().Graph.ToWire() }, ArrangeJson.Options);
+        var run = (await sent.Content.ReadFromJsonAsync<WireAccepted>(ArrangeJson.Options))!;
+        await reached.Task;
+
+        // It comes into view as abandoned only after the other worker started.
+        await using var other = new Worker(_database, _system, leaseSeconds: 0.6);
+        await BothOthersMade(other);
+        await Sql(_database, "update arrange.runs set held_until = now() - interval '1 second'");
+        Assert.Equal(RunStatus.Failed, (await Wait(other, run.RunId)).Status);
+
+        go.SetResult();
+        Assert.Equal(RunStatus.Failed, (await Wait(slow, run.RunId)).Status);
+        // The user it was making is there after all, and on record; the case was refused before its call.
+        Assert.Equal("anna created, case failed, leave created, support created", await Sql(_database, "select string_agg(key || ' ' || status, ', ' order by key) from arrange.run_resources"));
+        Assert.Equal("failed", await Sql(_database, "select status from arrange.runs"));
+        Assert.Equal(RunStatus.Destroyed, (await Destroy(other, run.RunId)).Status);
+        Assert.Empty(_system.Ids);
+    }
+
+    [Fact]
+    public async Task Old_runs_are_deleted_unless_something_is_still_there()
     {
         await using (var first = new Worker(_database, _system))
         {
-            await first.Client.ArrangeAsync(Graph().Graph, requestId: "same");
-            await using var store = new PostgresRunStore(_database);
-            Assert.Contains("Another worker", (await Assert.ThrowsAsync<InvalidOperationException>(() => store.OpenAsync(default))).Message);
+            await first.Client.ArrangeAsync(Graph().Graph, "gone");
+            await Destroy(first, first.Started[0].RunId);
+            await first.Client.ArrangeAsync(Graph().Graph, "partly gone");
+            await Destroy(first, first.Started[1].RunId);
+            await first.Client.ArrangeAsync(Graph().Graph, "there");
+            await first.Client.ArrangeAsync(Graph().Graph, "new and gone");
+            await Destroy(first, first.Started[3].RunId);
         }
+        await Sql(_database, "update arrange.runs set created_at = now() - interval '91 days' where name not like '%new and gone'; delete from arrange.run_resources where key = 'support' and run_id = (select id from arrange.runs where name = 'Destroy partly gone')");
+        await using var store = new PostgresRunStore(_database);
+        Assert.Equal(2, await store.CleanAsync(default));
+        Assert.Equal("Destroy new and gone, Destroy partly gone, new and gone, partly gone, there", await Sql(_database, "select string_agg(name, ', ' order by name collate \"C\") from arrange.runs"));
+        Assert.Equal(0, await store.CleanAsync(default));
+    }
+
+    [Fact]
+    public async Task Health_says_only_whether_the_database_answers()
+    {
+        await using (var well = new Worker(_database, _system))
+        {
+            // Anyone may ask, also through another host name than this computer's.
+            using var ask = new HttpRequestMessage(HttpMethod.Get, "api/health") { Headers = { Host = "arrange.example" } };
+            var answer = await well.Http.SendAsync(ask);
+            Assert.Equal("""{"service":"resourcegraph-worker","ready":true,"status":"ready"}""", await answer.Content.ReadAsStringAsync());
+            Assert.Equal(HttpStatusCode.OK, answer.StatusCode);
+        }
+        await using var ill = new Worker(_database, _system);
+        _ = ill.Http;
+        await Sql(_database, "alter schema arrange rename to away");
+        var unwell = await ill.Http.GetAsync("api/health");
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, unwell.StatusCode);
+        Assert.Equal("""{"service":"resourcegraph-worker","ready":false,"status":"unavailable"}""", await unwell.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
+    public async Task A_request_id_stays_used()
+    {
+        await using (var first = new Worker(_database, _system)) await first.Client.ArrangeAsync(Graph().Graph, requestId: "same");
         await using var second = new Worker(_database, _system);
         Assert.Contains("already received", (await Assert.ThrowsAsync<ArrangeException>(() => second.Client.ArrangeAsync(Graph().Graph, requestId: "same"))).Message);
     }

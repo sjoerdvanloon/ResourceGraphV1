@@ -74,7 +74,7 @@ internal sealed partial class ArrangeRunner(IServiceScopeFactory scopes, Arrangi
     private async Task EndAsync(ArrangeRun run)
     {
         run.Finish();
-        for (var attempt = 1; !await TrySaveAsync(run) && attempt < 5; attempt++) await Task.Delay(options.RetryDelay * attempt);
+        for (var attempt = 1; !await TrySaveAsync(run) && !run.Lost && attempt < 5; attempt++) await Task.Delay(options.RetryDelay * attempt);
         run.Complete();
     }
 
@@ -82,12 +82,15 @@ internal sealed partial class ArrangeRunner(IServiceScopeFactory scopes, Arrangi
 
     private static string CallId(RunItem item) => $"c-{item.Key}";
 
-    private async Task<bool> TrySaveAsync(ArrangeRun run)
+    /// <summary>False when it was not saved, or when the run is no longer this worker's.</summary>
+    public async Task<bool> TrySaveAsync(ArrangeRun run)
     {
         try
         {
+            var lost = run.Lost;
             await run.SaveAsync();
-            return true;
+            if (run.Lost && !lost) log.LogWarning("Run {Run} was ended by another worker; this one makes nothing more in it", run.Id);
+            return !run.Lost;
         }
         catch (Exception error)
         {

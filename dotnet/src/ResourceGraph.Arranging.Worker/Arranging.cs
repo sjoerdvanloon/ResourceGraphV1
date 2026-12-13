@@ -22,6 +22,11 @@ public sealed class ArrangingOptions
     public int ParallelRuns { get; set; } = 4;
     /// <summary>Finished runs kept in memory. Older ones are forgotten, or read from the store when there is one.</summary>
     public int KeepRuns { get; set; } = 200;
+    /// <summary>
+    /// How long a run stays this worker's when it is not heard of: after that another worker marks the run as failed. It
+    /// is renewed three times as often, and only while there are runs, so a database that sleeps when idle can.
+    /// </summary>
+    public TimeSpan Lease { get; set; } = TimeSpan.FromSeconds(30);
     /// <summary>The site that may read the event streams from a browser.</summary>
     public string WatchOrigin { get; set; } = "https://resourcegraph.sjoerdvanloon.nl";
     /// <summary>
@@ -102,15 +107,15 @@ public static class ArrangingExtensions
         group.MapGet("{id}", async (string id, int? wait, ArrangeQueue queue, HttpContext http) =>
         {
             if (await queue.FindAsync(id, http.RequestAborted) is not { } run) return Results.NotFound();
-            if (wait > 0) await Task.WhenAny(run.Finished, Task.Delay(TimeSpan.FromSeconds(Math.Min(wait.Value, 30)), http.RequestAborted));
+            if (wait > 0) run = await queue.WaitAsync(run, TimeSpan.FromSeconds(Math.Min(wait.Value, 30)), http.RequestAborted);
             return Json(run.Result());
         });
 
         group.MapPost("{id}/claim", async (string id, HttpContext http, ArrangeQueue queue) =>
         {
             if (await queue.FindAsync(id, http.RequestAborted) is not { } run) return Results.NotFound();
-            if (run.Restored) return Problem(409, "The worker no longer has the passwords of this run (they are never saved). Destroy the run and arrange again.");
             if (!run.Finished.IsCompleted) return Problem(409, "The run is not finished yet.");
+            if (run.Restored) return Problem(409, "The worker no longer has the passwords of this run (they are never saved). Destroy the run and arrange again.");
             http.Response.Headers.CacheControl = "no-store";
             return run.TakeResult(http.Request.Headers[Wire.ClaimHeader]) is { } result ? Json(result) : Problem(409, "The claim is wrong, or the result was already collected.");
         });
@@ -143,7 +148,8 @@ public static class ArrangingExtensions
                     await http.Response.WriteAsync($"id: {id2}\ndata: [{string.Join(",", lines)}]\n\n", stop.Token);
                     await http.Response.Body.FlushAsync(stop.Token);
                 }
-                await http.Response.WriteAsync("event: end\ndata: {}\n\n", stop.Token);
+                // Another worker still has this run: closing without "end" makes the browser come back for the rest.
+                if (!run.Restored || run.Finished.IsCompleted) await http.Response.WriteAsync("event: end\ndata: {}\n\n", stop.Token);
             }
             catch (OperationCanceledException) { }
         });
@@ -154,6 +160,38 @@ public static class ArrangingExtensions
             return Results.NoContent();
         });
         return group;
+    }
+
+    /// <summary>
+    /// Maps GET /api/health for anyone: {service, ready, status} and nothing else. It asks the database at most once per
+    /// 15 seconds. Don't let a host check it all the time: that keeps a database awake that would sleep when idle.
+    /// </summary>
+    public static IEndpointConventionBuilder MapArrangingHealth(this IEndpointRouteBuilder app, string service)
+    {
+        var store = app.ServiceProvider.GetService<IRunStore>();
+        var one = new SemaphoreSlim(1, 1);
+        var (ready, until) = (false, 0L);
+        return app.MapGet("/api/health", async (HttpContext http) =>
+        {
+            await one.WaitAsync(http.RequestAborted);
+            try
+            {
+                if (Environment.TickCount64 >= until)
+                {
+                    using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+                    try
+                    {
+                        if (store is not null) await store.PingAsync(limit.Token).WaitAsync(limit.Token);
+                        ready = true;
+                    }
+                    catch (Exception) { ready = false; }
+                    until = Environment.TickCount64 + 15_000;
+                }
+            }
+            finally { one.Release(); }
+            http.Response.Headers.CacheControl = "no-store";
+            return Json(new { service, ready, status = ready ? "ready" : "unavailable" }, ready ? 200 : 503);
+        });
     }
 
     private static IResult Accepted(HttpContext http, ArrangingOptions options, (ArrangeQueue.Refusal? Refused, ArrangeRun? Run) added)
@@ -197,18 +235,39 @@ internal sealed class ArrangeQueue(ArrangerRegistry registry, ArrangeRunner runn
     private readonly Channel<ArrangeRun> _waiting = Channel.CreateUnbounded<ArrangeRun>();
     private readonly ConcurrentDictionary<string, ArrangeRun> _runs = [];
     private readonly Lock _adding = new();
+    /// <summary>Unfinished runs of another worker were seen, so look whether that worker is still there.</summary>
+    private volatile bool _others;
 
     public sealed record Refusal(int Status, IReadOnlyList<string> Errors);
 
     public async Task<ArrangeRun?> FindAsync(string id, CancellationToken ct)
     {
         if (_runs.GetValueOrDefault(id) is { } run) return run;
-        return store is not null && await store.FindAsync(id, ct) is { } saved ? new ArrangeRun(saved, store) : null;
+        if (store is null || await store.FindAsync(id, ct) is not { } saved) return null;
+        var restored = new ArrangeRun(saved, store);
+        if (!restored.Finished.IsCompleted) _others = true;
+        return restored;
+    }
+
+    /// <summary>The run when it ends, or as it is after <paramref name="longest"/>.</summary>
+    public async Task<ArrangeRun> WaitAsync(ArrangeRun run, TimeSpan longest, CancellationToken ct)
+    {
+        var enough = Task.Delay(longest, ct);
+        // Another worker has it, so only the store says when it ends.
+        while (run is { Restored: true, Finished.IsCompleted: false } && await Task.WhenAny(enough, Task.Delay(1_000, ct)) != enough)
+            run = await FindAsync(run.Id, ct) ?? run;
+        await Task.WhenAny(run.Finished, enough);
+        return run;
     }
 
     public async Task<IReadOnlyList<RunSummary>> ListAsync(int limit, CancellationToken ct)
     {
-        if (store is not null) return await store.ListAsync(limit, ct);
+        if (store is not null)
+        {
+            var saved = await store.ListAsync(limit, ct);
+            if (saved.Any(r => r.Status is RunStatus.Queued or RunStatus.Running && !_runs.ContainsKey(r.RunId))) _others = true;
+            return saved;
+        }
         var destroys = _runs.Values.Where(r => r.Destroys is not null).ToLookup(r => r.Destroys);
         return [.. _runs.Values.OrderByDescending(r => r.CreatedAt).Take(limit).Select(r => r.Summary(destroys[r.Id]))];
     }
@@ -264,16 +323,54 @@ internal sealed class ArrangeQueue(ArrangerRegistry registry, ArrangeRunner runn
     {
         if (store is not null)
         {
-            await store.OpenAsync(ct);
-            foreach (var id in await store.UnfinishedAsync(ct))
-            {
-                if (await store.FindAsync(id, ct) is not { } saved) continue;
-                // Not resumed: the caller is gone, and so are the passwords made so far.
-                await runner.CloseAsync(new ArrangeRun(saved, store));
-                log.LogWarning("Run {Run} was not finished when the worker stopped; it is now marked as failed", id);
-            }
+            await store.OpenAsync(options.Lease, ct);
+            await TakeOverAsync(store, ct);
         }
         await base.StartAsync(ct);
+    }
+
+    /// <summary>Ends the runs a worker stopped in.</summary>
+    private async Task TakeOverAsync(IRunStore from, CancellationToken ct)
+    {
+        _others = false;
+        var (abandoned, others) = await from.TakeOverAsync([.. _runs.Keys], ct);
+        if (others) _others = true;
+        foreach (var id in abandoned)
+        {
+            if (await from.FindAsync(id, ct) is not { } saved) continue;
+            // Not resumed: the caller is gone, and so are the passwords made so far.
+            await runner.CloseAsync(new ArrangeRun(saved, from));
+            log.LogWarning("Run {Run} was not finished when its worker stopped; it is now marked as failed", id);
+        }
+    }
+
+    /// <summary>
+    /// Keeps this worker's runs its own, ends those of a worker that is gone, and cleans up once a day. Without runs it
+    /// leaves the database alone.
+    /// </summary>
+    private async Task KeepAsync(IRunStore kept, CancellationToken stopping)
+    {
+        var clean = 0L;
+        using var timer = new PeriodicTimer(options.Lease / 3);
+        do
+        {
+            try
+            {
+                var mine = _runs.Values.Where(r => !r.Finished.IsCompleted || r is { Unsaved: true, Lost: false }).ToList();
+                if (mine.Count > 0) await kept.RenewAsync([.. mine.Select(r => r.Id)], stopping);
+                // The database was away when these ended.
+                foreach (var run in mine.Where(r => r.Finished.IsCompleted)) await runner.TrySaveAsync(run);
+                if (_others) await TakeOverAsync(kept, stopping);
+                if (Environment.TickCount64 < clean) continue;
+                if (await kept.CleanAsync(stopping) is > 0 and var gone) log.LogInformation("{Count} old runs were deleted from the database", gone);
+                clean = Environment.TickCount64 + (long)TimeSpan.FromDays(1).TotalMilliseconds;
+            }
+            catch (Exception error) when (!stopping.IsCancellationRequested)
+            {
+                log.LogWarning("The worker could not keep up its runs in the database ({Type}: {Error}); it tries again", error.GetType().Name, error.Message);
+            }
+        }
+        while (await timer.WaitForNextTickAsync(stopping));
     }
 
     private Refusal? Unknown(IEnumerable<string> kinds) => kinds.Distinct().Where(k => registry.Find(k) is null).ToList() is { Count: > 0 } unknown
@@ -334,6 +431,9 @@ internal sealed class ArrangeQueue(ArrangerRegistry registry, ArrangeRunner runn
 
     protected override async Task ExecuteAsync(CancellationToken stopping)
     {
+        // Not with stopping: the calls in flight are still finished, and until then the runs are this worker's.
+        using var ended = new CancellationTokenSource();
+        var keeping = store is null ? Task.CompletedTask : Task.Run(() => KeepAsync(store, ended.Token), CancellationToken.None);
         await Task.WhenAll(Enumerable.Range(0, Math.Max(1, options.ParallelRuns)).Select(async _ =>
         {
             try
@@ -347,5 +447,8 @@ internal sealed class ArrangeQueue(ArrangerRegistry registry, ArrangeRunner runn
             }
             catch (OperationCanceledException) when (stopping.IsCancellationRequested) { }
         }));
+        await ended.CancelAsync();
+        try { await keeping; }
+        catch (OperationCanceledException) { }
     }
 }

@@ -11,21 +11,30 @@ public static class PostgresExtensions
 {
     /// <summary>
     /// Saves the worker's runs in PostgreSQL, in tables of its own in the schema "arrange" (made at the first start).
-    /// Takes a postgres:// address or an Npgsql connection string. Use a direct connection, not a transaction pooler.
+    /// Takes a postgres:// address or an Npgsql connection string.
     /// </summary>
-    public static ArrangingBuilder SaveInPostgres(this ArrangingBuilder builder, string connection)
+    /// <param name="keepDays">Older runs are deleted, once a day, unless something they made is still there.</param>
+    public static ArrangingBuilder SaveInPostgres(this ArrangingBuilder builder, string connection, int keepDays = 90)
     {
+        ArgumentOutOfRangeException.ThrowIfLessThan(keepDays, 1);
         var settings = PostgresRunStore.Settings(connection);
-        builder.Services.AddSingleton<IRunStore>(_ => new PostgresRunStore(settings));
+        builder.Services.AddSingleton<IRunStore>(_ => new PostgresRunStore(settings, keepDays));
         return builder;
     }
 }
 
-/// <summary>The runs, their resources and their events in PostgreSQL. One worker per database.</summary>
+/// <summary>
+/// The runs, their resources and their events in PostgreSQL. It keeps nothing in a database session, no lock either, so
+/// a database that sleeps when idle may drop the connections.
+/// </summary>
 public sealed class PostgresRunStore : IRunStore, IAsyncDisposable
 {
+    /// <summary>Raise this with every change to <see cref="Schema"/>: a database that already has it is left alone.</summary>
+    private const int SchemaVersion = 1;
+
     private const string Schema = """
         create schema if not exists arrange;
+        create table if not exists arrange.schema_version (version integer not null);
         create table if not exists arrange.runs (
           id uuid primary key,
           request_id text not null unique,
@@ -69,15 +78,19 @@ public sealed class PostgresRunStore : IRunStore, IAsyncDisposable
         create index if not exists run_resources_external on arrange.run_resources (external_id);
         update arrange.runs d set destroys = made.id from arrange.runs made
           where d.destroys is null and d.action = 'destroy' and made.action = 'arrange' and d.request->'target'->>'runId' = replace(made.id::text, '-', '');
+        -- Until then an unfinished run is the worker's that has it in memory.
+        alter table arrange.runs add column if not exists held_until timestamptz;
+        delete from arrange.schema_version;
         """;
 
-    /// <summary>Any fixed number: the lock that says a worker uses this database.</summary>
-    private const long WorkerLock = 7_238_114_905;
+    /// <summary>Any fixed number: two workers that start together make the tables one after the other.</summary>
+    private const long SchemaLock = 7_238_114_905;
 
     private readonly NpgsqlDataSource _db;
-    private NpgsqlConnection? _owner;
+    private readonly int _keepDays;
+    private TimeSpan _lease = TimeSpan.FromSeconds(30);
 
-    internal PostgresRunStore(NpgsqlConnectionStringBuilder settings) => _db = NpgsqlDataSource.Create(settings);
+    internal PostgresRunStore(NpgsqlConnectionStringBuilder settings, int keepDays = 90) => (_db, _keepDays) = (NpgsqlDataSource.Create(settings), keepDays);
 
     public PostgresRunStore(string connection) : this(Settings(connection)) { }
 
@@ -107,25 +120,46 @@ public sealed class PostgresRunStore : IRunStore, IAsyncDisposable
         }
         if (string.IsNullOrEmpty(settings.Host) || string.IsNullOrEmpty(settings.Database)) throw new ArgumentException("The database address names no host or no database.");
         settings.ApplicationName ??= "resourcegraph-worker";
-        // Notices when the connection that holds the lock is gone.
-        if (settings.KeepAlive == 0) settings.KeepAlive = 30;
+        // Let go of idle connections well before a database that sleeps when idle (Neon: after 5 minutes) cuts them off.
+        if (!settings.ShouldSerialize("Connection Idle Lifetime")) settings.ConnectionIdleLifetime = 60;
         return settings;
     }
 
-    public async Task OpenAsync(CancellationToken ct)
+    public async Task OpenAsync(TimeSpan lease, CancellationToken ct)
     {
-        try { _owner = await _db.OpenConnectionAsync(ct); }
+        _lease = lease;
+        NpgsqlConnection connection;
+        try { connection = await _db.OpenConnectionAsync(ct); }
         catch (NpgsqlException error) { throw new InvalidOperationException($"The worker cannot reach its database: {error.Message}", error); }
-        // Two workers on one database would end each other's runs. A worker that is just stopping gets a moment.
-        for (var attempt = 1; ; attempt++)
+        await using var _ = connection;
+        await using var transaction = await connection.BeginTransactionAsync(ct);
+        await using (var wait = new NpgsqlCommand("select pg_advisory_xact_lock($1)", connection, transaction) { Parameters = { new() { Value = SchemaLock } } })
+            await wait.ExecuteNonQueryAsync(ct);
+        // Changing tables locks them all, and the worker this one replaces may be in the middle of a run.
+        if (await VersionAsync(connection, transaction, ct) < SchemaVersion)
         {
-            await using var ask = new NpgsqlCommand("select pg_try_advisory_lock($1)", _owner) { Parameters = { new() { Value = WorkerLock } } };
-            if (await ask.ExecuteScalarAsync(ct) is true) break;
-            if (attempt == 20) throw new InvalidOperationException("Another worker already uses this database. Stop it, or give this one a database of its own.");
-            await Task.Delay(250, ct);
+            // First all locks, in the order every query takes them, so this waits for a save instead of blocking one.
+            await using var tables = new NpgsqlCommand("do $$ begin if to_regclass('arrange.runs') is not null then lock table arrange.runs, arrange.run_resources, arrange.run_events; end if; end $$", connection, transaction);
+            await tables.ExecuteNonQueryAsync(ct);
+            await using var create = new NpgsqlCommand($"{Schema}insert into arrange.schema_version values ({SchemaVersion});", connection, transaction);
+            await create.ExecuteNonQueryAsync(ct);
         }
-        await using var create = new NpgsqlCommand(Schema, _owner);
-        await create.ExecuteNonQueryAsync(ct);
+        await transaction.CommitAsync(ct);
+    }
+
+    /// <summary>The version of the tables there are; 0 for none, or from before they had one.</summary>
+    private static async Task<int> VersionAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, CancellationToken ct)
+    {
+        await using var look = new NpgsqlCommand("select to_regclass('arrange.schema_version') is not null", connection, transaction);
+        if (await look.ExecuteScalarAsync(ct) is not true) return 0;
+        look.CommandText = "select version from arrange.schema_version";
+        return await look.ExecuteScalarAsync(ct) as int? ?? 0;
+    }
+
+    public async Task PingAsync(CancellationToken ct)
+    {
+        await using var command = _db.CreateCommand("select id from arrange.runs limit 1");
+        await command.ExecuteScalarAsync(ct);
     }
 
     public async Task<bool> AddAsync(SavedRun run, IReadOnlyList<SavedResource> resources, CancellationToken ct)
@@ -133,8 +167,8 @@ public sealed class PostgresRunStore : IRunStore, IAsyncDisposable
         await using var connection = await _db.OpenConnectionAsync(ct);
         await using var transaction = await connection.BeginTransactionAsync(ct);
         await using var insert = new NpgsqlCommand("""
-            insert into arrange.runs (id, request_id, action, name, environment, pipeline, status, created_at, request, destroys)
-            values ($1, $2, $3, $4, $5, $6, $7, $8, $9, (select id from arrange.runs where id = $10)) on conflict (request_id) do nothing
+            insert into arrange.runs (id, request_id, action, name, environment, pipeline, status, created_at, request, destroys, held_until)
+            values ($1, $2, $3, $4, $5, $6, $7, $8, $9, (select id from arrange.runs where id = $10), now() + $11) on conflict (request_id) do nothing
             """, connection, transaction)
         {
             Parameters =
@@ -142,6 +176,7 @@ public sealed class PostgresRunStore : IRunStore, IAsyncDisposable
                 Of(Guid.Parse(run.Id)), Of(run.Request.RequestId), Of(Text(run.Request.Action)), Of(run.Request.Name), Of(run.Request.Environment), Of(run.Request.Scope.Pipeline),
                 Of(Text(run.Status)), Of(run.CreatedAt), Json(JsonSerializer.Serialize(run.Request, ArrangeJson.Options)),
                 new() { Value = run.Destroys is { } made ? Guid.Parse(made) : DBNull.Value, NpgsqlDbType = NpgsqlDbType.Uuid },
+                new() { Value = _lease },
             },
         };
         if (await insert.ExecuteNonQueryAsync(ct) == 0) return false;
@@ -156,20 +191,15 @@ public sealed class PostgresRunStore : IRunStore, IAsyncDisposable
         return true;
     }
 
-    public async Task SaveAsync(SavedRun run, IReadOnlyList<SavedResource> changed, int saved, IReadOnlyList<string> events, CancellationToken ct)
+    public async Task<bool> SaveAsync(SavedRun run, IReadOnlyList<SavedResource> changed, int saved, IReadOnlyList<string> events, CancellationToken ct)
     {
         var id = Guid.Parse(run.Id);
         await using var connection = await _db.OpenConnectionAsync(ct);
         await using var transaction = await connection.BeginTransactionAsync(ct);
         await using var batch = new NpgsqlBatch(connection, transaction)
         {
-            BatchCommands =
-            {
-                new("update arrange.runs set status = $2, started_at = $3, ended_at = $4 where id = $1 and (status, started_at, ended_at) is distinct from ($2, $3, $4)")
-                {
-                    Parameters = { Of(id), Of(Text(run.Status)), Of(run.StartedAt), Of(run.EndedAt) },
-                },
-            },
+            // Holds the row until the end, so no other worker ends this run halfway.
+            BatchCommands = { new("select status in ('queued', 'running') from arrange.runs where id = $1 for update") { Parameters = { Of(id) } } },
         };
         if (changed.Count > 0)
             batch.BatchCommands.Add(new("""
@@ -182,11 +212,18 @@ public sealed class PostgresRunStore : IRunStore, IAsyncDisposable
             batch.BatchCommands.Add(new("""
                 insert into arrange.run_events (run_id, seq, ts, event, body)
                 select $1, $2 + n, (e->>'ts')::double precision, e->>'event', e from jsonb_array_elements($3) with ordinality as x (e, n)
+                where exists (select from arrange.runs where id = $1 and status in ('queued', 'running'))
                 on conflict do nothing
                 """)
             { Parameters = { Of(id), Of(saved), Json($"[{string.Join(",", events)}]") } });
-        await batch.ExecuteNonQueryAsync(ct);
+        // Last: the events only go in while the run is unfinished.
+        batch.BatchCommands.Add(new("update arrange.runs set status = $2, started_at = $3, ended_at = $4 where id = $1 and status in ('queued', 'running') and (status, started_at, ended_at) is distinct from ($2, $3, $4)")
+        {
+            Parameters = { Of(id), Of(Text(run.Status)), Of(run.StartedAt), Of(run.EndedAt) },
+        });
+        var mine = await batch.ExecuteScalarAsync(ct) is true;
         await transaction.CommitAsync(ct);
+        return mine;
     }
 
     public async Task<SavedHistory?> FindAsync(string id, CancellationToken ct)
@@ -213,9 +250,10 @@ public sealed class PostgresRunStore : IRunStore, IAsyncDisposable
     public async Task<string?> MadeByAsync(string environment, IReadOnlyList<SavedResource> resources, CancellationToken ct)
     {
         await using var command = _db.CreateCommand("""
-            select r.id from jsonb_array_elements($2) as x (t)
-            join arrange.run_resources m on m.external_id = t->>'externalId' and m.key = t->>'key' and m.kind = t->>'kind' and m.status = 'created'
-            join arrange.runs r on r.id = m.run_id and r.action = 'arrange' and r.environment = $1
+            select r.id from arrange.runs r
+            join arrange.run_resources m on m.run_id = r.id and m.status = 'created'
+            join jsonb_array_elements($2) as x (t) on m.external_id = t->>'externalId' and m.key = t->>'key' and m.kind = t->>'kind'
+            where r.action = 'arrange' and r.environment = $1
             group by r.id having count(*) = $3 order by r.created_at desc limit 1
             """);
         command.Parameters.Add(Of(environment));
@@ -251,28 +289,50 @@ public sealed class PostgresRunStore : IRunStore, IAsyncDisposable
         return runs;
     }
 
-    public async Task<IReadOnlyList<string>> UnfinishedAsync(CancellationToken ct)
+    public async Task RenewAsync(IReadOnlyCollection<string> runs, CancellationToken ct)
     {
-        await using var command = _db.CreateCommand("select id from arrange.runs where status in ('queued', 'running') order by created_at");
-        await using var read = await command.ExecuteReaderAsync(ct);
-        var ids = new List<string>();
-        while (await read.ReadAsync(ct)) ids.Add(read.GetGuid(0).ToString("N"));
-        return ids;
+        await using var command = _db.CreateCommand("update arrange.runs set held_until = now() + $2 where id = any($1) and status in ('queued', 'running')");
+        command.Parameters.Add(Ids(runs));
+        command.Parameters.Add(new() { Value = _lease });
+        await command.ExecuteNonQueryAsync(ct);
     }
 
-    public async ValueTask DisposeAsync()
+    public async Task<TakenOver> TakeOverAsync(IReadOnlyCollection<string> mine, CancellationToken ct)
     {
-        // A pooled connection would keep the lock, so let go of it first.
-        if (_owner is { State: System.Data.ConnectionState.Open })
-            try
-            {
-                await using var release = new NpgsqlCommand("select pg_advisory_unlock_all()", _owner);
-                await release.ExecuteNonQueryAsync();
-            }
-            catch (NpgsqlException) { }
-        if (_owner is not null) await _owner.DisposeAsync();
-        await _db.DisposeAsync();
+        await using var batch = _db.CreateBatch();
+        batch.BatchCommands.Add(new("update arrange.runs set held_until = now() + $2 where status in ('queued', 'running') and (held_until is null or held_until < now()) and id <> all($1) returning id")
+        { Parameters = { Ids(mine), new() { Value = _lease } } });
+        batch.BatchCommands.Add(new("select id from arrange.runs where status in ('queued', 'running') and id <> all($1)") { Parameters = { Ids(mine) } });
+        await using var read = await batch.ExecuteReaderAsync(ct);
+        var abandoned = new List<string>();
+        while (await read.ReadAsync(ct)) abandoned.Add(read.GetGuid(0).ToString("N"));
+        await read.NextResultAsync(ct);
+        var others = false;
+        while (await read.ReadAsync(ct)) others |= !abandoned.Contains(read.GetGuid(0).ToString("N"));
+        return new(abandoned, others);
     }
+
+    public async Task<int> CleanAsync(CancellationToken ct)
+    {
+        // An arrange run is the only record of what it made, so it stays until that is gone, and so does what destroyed
+        // a part of it: the list counts with both.
+        await using var command = _db.CreateCommand("""
+            with old as (
+              select id, action, destroys from arrange.runs where created_at < now() - make_interval(days => $1) and status not in ('queued', 'running')),
+            gone as (
+              select o.id from old o where o.action = 'arrange' and not exists (
+                select from arrange.run_resources m where m.run_id = o.id and m.status = 'created' and not exists (
+                  select from arrange.runs t join arrange.run_resources x on x.run_id = t.id and x.status = 'deleted' where t.destroys = o.id and x.key = m.key)))
+            delete from arrange.runs r using old o
+            where r.id = o.id and (o.id in (select id from gone) or o.action = 'destroy' and (o.destroys is null or o.destroys in (select id from gone)))
+            """);
+        command.Parameters.Add(Of(_keepDays));
+        return await command.ExecuteNonQueryAsync(ct);
+    }
+
+    public ValueTask DisposeAsync() => _db.DisposeAsync();
+
+    private static NpgsqlParameter Ids(IEnumerable<string> runs) => new() { Value = runs.Select(Guid.Parse).ToArray(), NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Uuid };
 
     private static string Rows(IReadOnlyList<SavedResource> resources) => new JsonArray([.. resources.Select(r => (JsonNode)new JsonObject
     {

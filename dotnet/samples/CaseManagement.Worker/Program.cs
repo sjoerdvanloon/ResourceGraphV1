@@ -22,6 +22,7 @@ var app = builder.Build();
 if (string.IsNullOrEmpty(database)) app.Logger.LogWarning("ARRANGE_DATABASE_URL is not set: runs are kept in memory and gone when the worker stops. \"npm run worker\" starts it with a local PostgreSQL.");
 else app.Logger.LogInformation("Runs are saved in PostgreSQL.");
 app.MapArranging();
+app.MapArrangingHealth("resourcegraph-worker");
 app.Run();
 
 /// <summary>For the tests' WebApplicationFactory.</summary>

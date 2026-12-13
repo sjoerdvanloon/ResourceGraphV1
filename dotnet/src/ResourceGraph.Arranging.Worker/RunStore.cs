@@ -8,8 +8,15 @@ namespace ResourceGraph.Arranging.Worker;
 /// </summary>
 public interface IRunStore
 {
-    /// <summary>Gets ready, and makes sure this is the only worker that writes here. Throws when it cannot.</summary>
-    Task OpenAsync(CancellationToken ct);
+    /// <summary>
+    /// Gets ready; throws when it cannot. Several workers may use one store for a while (a new version starts before the
+    /// old one stops), so each run belongs to the worker that has it in memory: <paramref name="lease"/> is how long it
+    /// stays that worker's after the last <see cref="AddAsync"/> or <see cref="RenewAsync"/>.
+    /// </summary>
+    Task OpenAsync(TimeSpan lease, CancellationToken ct);
+
+    /// <summary>Answers when the store can be used, throws when it cannot.</summary>
+    Task PingAsync(CancellationToken ct);
 
     /// <summary>Saves a run that was just received. False when its request id was used before.</summary>
     Task<bool> AddAsync(SavedRun run, IReadOnlyList<SavedResource> resources, CancellationToken ct);
@@ -17,8 +24,10 @@ public interface IRunStore
     /// <summary>
     /// Saves what changed, all of it or nothing. <paramref name="events"/> follow the first <paramref name="saved"/>.
     /// May be called again with the same values when it is unclear whether an earlier call arrived.
+    /// False when the run was already ended, by another worker: then only the resources are saved, so it stays on record
+    /// what was made.
     /// </summary>
-    Task SaveAsync(SavedRun run, IReadOnlyList<SavedResource> changed, int saved, IReadOnlyList<string> events, CancellationToken ct);
+    Task<bool> SaveAsync(SavedRun run, IReadOnlyList<SavedResource> changed, int saved, IReadOnlyList<string> events, CancellationToken ct);
 
     Task<SavedHistory?> FindAsync(string id, CancellationToken ct);
 
@@ -28,9 +37,19 @@ public interface IRunStore
     /// <summary>The newest runs first.</summary>
     Task<IReadOnlyList<RunSummary>> ListAsync(int limit, CancellationToken ct);
 
-    /// <summary>The runs that were waiting or running when the worker stopped.</summary>
-    Task<IReadOnlyList<string>> UnfinishedAsync(CancellationToken ct);
+    /// <summary>Says that this worker still has these runs.</summary>
+    Task RenewAsync(IReadOnlyCollection<string> runs, CancellationToken ct);
+
+    /// <summary>Takes over the unfinished runs whose worker is gone, except <paramref name="mine"/>.</summary>
+    Task<TakenOver> TakeOverAsync(IReadOnlyCollection<string> mine, CancellationToken ct);
+
+    /// <summary>Forgets runs that are too old, but never one whose resources are still there. Returns how many.</summary>
+    Task<int> CleanAsync(CancellationToken ct);
 }
+
+/// <param name="Abandoned">Runs that are now this worker's to end.</param>
+/// <param name="Others">There are more unfinished runs, and their worker was there a moment ago.</param>
+public sealed record TakenOver(IReadOnlyList<string> Abandoned, bool Others);
 
 /// <param name="Destroys">For a destroy: the arrange run whose resources it deletes, when the worker knows that run.</param>
 public sealed record SavedRun(string Id, WireRequest Request, RunStatus Status, DateTimeOffset CreatedAt, DateTimeOffset? StartedAt, DateTimeOffset? EndedAt, string? Destroys = null);
