@@ -335,12 +335,16 @@ The plan as first written:
   distribution test `tests/vendor.test.ts`); plain buttons and fields use SjoerdUi's `--sj-*` tokens. To upgrade, copy
   the canonical archive another app pins for a tagged version, never an untagged one.
 - Settings: the site reads none; the worker reads `ARRANGE_DATABASE_URL` and `ARRANGE_REQUIRE_KEYS` (both optional). A new one goes into `settings.json` and `.env.example` in the same change; values would live in
-  Infisical (project `resourcegraph`). There is no `.infisical.yaml` because there is no Infisical project yet.
+  Infisical (project `resourcegraph`). `.infisical.yaml` comes with the Infisical project (`docs/DEPLOYMENT.md`).
 - `npm run sample` after changing the simulator, then commit the new sample; `npm run recorder` after changing the
   recorder, the runner, `contract.ts` or `blueprint.ts`, then commit the built `public/*.mjs`; `npm run schemas` after
   changing the contract's schemas.
 
 ## Deploy
+
+The worker's side (Render, Neon, its settings and first set-up) is in [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md). Raising
+`SchemaVersion` needs `npm run online:setup -- --tables` before the merge to `main`. A setting the worker starts needing
+goes into `render.yaml` too.
 
 Static site on Vercel (`vercel.json`: Vite, `dist`), project `resourcegraphv1`, address
 `resourcegraph.sjoerdvanloon.nl`. Connected to this GitHub repo: **a push to `main` deploys production**, another branch

@@ -411,6 +411,41 @@ public sealed class PostgresTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task The_online_role_can_do_the_work_but_not_change_the_tables_or_make_keys()
+    {
+        var role = $"arrange_test_{string.Concat(Guid.NewGuid().ToString("N").Select(c => (char)('a' + c % 26)))}";
+        try
+        {
+            await using var owner = new PostgresRunStore(_database);
+            await owner.OpenAsync(TimeSpan.FromSeconds(30), default);
+            await owner.MakeRoleAsync(role, "the-first-password-of-the-role");
+            await owner.MakeRoleAsync(role, "another-password-of-the-role");
+            var online = new NpgsqlConnectionStringBuilder(_database) { Username = role, Password = "another-password-of-the-role" }.ConnectionString;
+            await using (var worker = new Worker(online, _system, requireKeys: true))
+            {
+                worker.Http.DefaultRequestHeaders.Authorization = new("Bearer", await ArrangeKey.CreateAsync(owner, "test", ArrangeRights.All, DateTimeOffset.UtcNow.AddDays(1), "tests"));
+                var arranged = (await worker.Client.ArrangeAsync(Graph().Graph)).EnsureReady();
+                Assert.Equal(RunStatus.Destroyed, (await worker.Client.DestroyAsync(arranged)).Status);
+                Assert.Equal(["destroy destroyed", $"arrange ready 0 {worker.Started[1].RunId}"], await Listed(worker));
+            }
+            await Sql(_database, "update arrange.runs set created_at = now() - interval '91 days'");
+            await using (var store = new PostgresRunStore(online))
+            {
+                Assert.Equal(2, await store.CleanAsync(default));
+                await Assert.ThrowsAsync<PostgresException>(() => ArrangeKey.CreateAsync(store, "x", ArrangeRights.All, DateTimeOffset.UtcNow.AddDays(1), "tests"));
+                await Sql(_database, "update arrange.schema_version set version = 0");
+                Assert.Contains("newer tables", (await Assert.ThrowsAsync<InvalidOperationException>(() => store.OpenAsync(TimeSpan.FromSeconds(30), default))).Message);
+            }
+            await Assert.ThrowsAsync<PostgresException>(() => Sql(online, "update arrange.app_keys set scopes = '{}'"));
+            await Assert.ThrowsAsync<ArgumentException>(() => owner.MakeRoleAsync(role, "it's-not-a-password-for-sql"));
+        }
+        finally
+        {
+            await Sql(_database, $"drop owned by {role}; drop role {role}");
+        }
+    }
+
+    [Fact]
     public async Task A_request_id_stays_used()
     {
         await using (var first = new Worker(_database, _system)) await first.Client.ArrangeAsync(Graph().Graph, requestId: "same");

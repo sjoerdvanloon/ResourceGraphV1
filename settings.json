@@ -5,13 +5,19 @@
       "name": "ARRANGE_DATABASE_URL",
       "secret": true,
       "hosted": "forbidden",
-      "description": "The PostgreSQL the C# worker saves its runs in (postgres://… or an Npgsql connection string; a direct connection, not a pooler). Not set: npm run worker and npm run check:dotnet use the local one in compose.yaml"
+      "description": "The PostgreSQL the C# worker saves its runs in (postgres://… or an Npgsql connection string; a direct connection, not a pooler). Online: the role arrange_worker, written to Infisical (prod) by npm run online:setup, and entered in Render. Not set: npm run worker and npm run check:dotnet use the local one in compose.yaml"
     },
     {
       "name": "ARRANGE_REQUIRE_KEYS",
       "secret": false,
       "hosted": "forbidden",
       "description": "on: the C# worker answers any computer that sends a key (npm run worker:key). Not set or off: it answers this computer only, without a key"
+    },
+    {
+      "name": "ARRANGE_MIGRATION_DATABASE_URL",
+      "secret": true,
+      "hosted": "forbidden",
+      "description": "The online database as its owner, for npm run online:setup and online:key only. In Infisical (prod), never in Render"
     },
     {
       "name": "ARRANGE_URL",

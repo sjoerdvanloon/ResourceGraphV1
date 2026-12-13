@@ -18,6 +18,8 @@
     "check:dotnet": "node scripts/dotnet.mjs test",
     "worker": "node scripts/dotnet.mjs worker",
     "worker:key": "node scripts/dotnet.mjs key",
+    "online:setup": "infisical run --env=prod -- node scripts/online-setup.mjs",
+    "online:key": "infisical run --env=prod --silent -- node scripts/dotnet.mjs key",
     "settings:check": "node scripts/check-settings.mjs",
     "sample": "node scripts/make-sample.mjs",
     "recorder": "node scripts/build-recorder.mjs",

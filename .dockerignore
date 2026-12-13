@@ -1,0 +1,8 @@
+# Only what dotnet/Dockerfile copies.
+*
+!package.json
+!scripts/write-version.mjs
+!dotnet
+**/bin
+**/obj
+**/.env*

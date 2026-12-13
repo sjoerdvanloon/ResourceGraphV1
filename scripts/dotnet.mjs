@@ -19,6 +19,8 @@ if (!Object.hasOwn(COMMANDS, what)) {
 
 const run = (command, args, env = process.env) => spawnSync(command, args, { cwd: root, stdio: "inherit", env }).status ?? 1;
 const env = { ...process.env };
+// Only the owner may make keys in the online database.
+if (what === "key" && env.ARRANGE_MIGRATION_DATABASE_URL) env.ARRANGE_DATABASE_URL = env.ARRANGE_MIGRATION_DATABASE_URL;
 if (!env.ARRANGE_DATABASE_URL) {
   // Its output goes to the error stream, so `key` writes nothing but the key.
   if (spawnSync("docker", ["compose", "up", "-d", "--wait"], { cwd: root, stdio: ["ignore", 2, 2] }).status !== 0) {
