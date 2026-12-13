@@ -28,8 +28,9 @@ now) and **Insights** (arrange time per pipeline and suggestions, biggest saving
 the newest runs with the change). A first visit gets a simulated history of ten pipelines, so there is something to
 look at.
 
-Live at **https://resourcegraph.sjoerdvanloon.nl** (also `https://resourcegraphv1.vercel.app`). A static site: no
-server, no accounts, nothing leaves your browser.
+Live at **https://resourcegraph.sjoerdvanloon.nl** (also `https://resourcegraphv1.vercel.app`). Everything on it
+works without an account, and what you open or simulate stays in your browser. Only the online worker's runs need you to
+sign in.
 
 ```
 npm install
@@ -49,8 +50,8 @@ concurrent calls. The prototype repository is unchanged; no code was copied over
 
 ## Ways in
 
-The site is static, so requests come in three ways. The [C# worker](dotnet/README.md) does take them over HTTP, on your
-own computer, and the site shows its runs through Live:
+On the site itself, requests come in three ways. The [C# worker](dotnet/README.md) takes them over HTTP, on your own
+computer or [online](docs/DEPLOYMENT.md), and the site lists its runs under "Saved by a worker" and shows them live:
 
 - **Simulate a request** (Runs): pick one of the example graphs and send it as an arrange request, as a test pipeline
   would. It runs against a simulated test API with made-up names and plays in real time. Then "Destroy this run".

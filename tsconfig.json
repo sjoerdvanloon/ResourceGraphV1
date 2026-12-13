@@ -17,5 +17,5 @@
     "skipLibCheck": true,
     "isolatedModules": true
   },
-  "include": ["src", "tests", "recorder", "vite.config.ts"]
+  "include": ["src", "server", "tests", "recorder", "vite.config.ts"]
 }

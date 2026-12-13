@@ -23,6 +23,7 @@ import { renderBoard, renderDetails as renderStepDetails, renderInstances, resol
 import { Waterfall } from "./ui/waterfall.ts";
 import { buildTimeline, criticalPath, impact, kindStats, type PathStep, type Timeline } from "./core/timing.ts";
 import { LiveConnection } from "./ui/live.ts";
+import { Session as Account, showAccount } from "./ui/session.ts";
 import { savedRunId } from "./core/arrange/worker.ts";
 import { ArrangeApp, type NowRunning } from "./ui/arrange/app.ts";
 
@@ -626,6 +627,10 @@ let replayPlaying = false;
 let replaySpeed = 1;
 let scrubbing = false;
 
+/** Who is signed in. Not "session", which is the run that is being recorded. */
+const account = new Account();
+void showAccount(byId("account"), account);
+
 const live = new LiveConnection({
   events: (events) => apply(events),
   errors: (errors) => showErrors(byId("live-errors"), errors),
@@ -640,7 +645,7 @@ const live = new LiveConnection({
     // Without events nothing else redraws the head.
     arrange.tick();
   },
-});
+}, account);
 let liveOpen = false;
 /** How the live connection is going, in words. */
 let liveNote = "";
@@ -1479,6 +1484,7 @@ showView("large");
 // Home is the Runs list (a first visit gets a simulated history); opening a run loads it into the run tools above.
 const arrange = new ArrangeApp({
   runStore,
+  session: account,
   async openRun(id, play) {
     const run = await runStore.get(id);
     if (run) openRun(run, "large", play);

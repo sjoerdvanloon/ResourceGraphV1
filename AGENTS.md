@@ -13,7 +13,7 @@ Authoring blueprints in the site comes **later**: its pages (Arrangements, Bluep
 and tests, behind the "Later: authoring" entry; don't move them back into the main navigation or build on them before
 the three above are solid. Successor of the owner's Vue prototype
 [resource_state_vis](https://github.com/sjoerdvanloon/resource_state_vis) (`rmv/`, commit `efa198e`), which stays
-untouched. Static site, no server, no accounts, no secrets.
+untouched. The site is public and static; only the online worker's runs need a sign-in, through a small server part.
 
 ## Runs (home) and one run
 
@@ -62,6 +62,10 @@ untouched. Static site, no server, no accounts, no secrets.
 - The site lists a worker's saved runs (`src/ui/arrange/worker-runs.ts`, pure part in `src/core/arrange/worker.ts`) and
   opens one through its event stream. It is kept in the browser as `worker-<run id>`, so opening it again adds no copy. A
   link only fills in an address; the page connects by itself only to a run the person chose in that list.
+- The online worker's runs (`src/ui/session.ts`): a signed-in page gets a key that only reads, for an hour, from
+  `POST /api/worker-key`. It stays in the page's memory, and `Session.headers` gives it to the online worker's own
+  origin only: never store it, put it in an address or send it elsewhere. `EventSource` cannot send a header, so
+  `live.ts` reads that stream with `fetch` (`src/core/sse.ts`) and goes on with `Last-Event-ID` after a lost connection.
 - A destroy never changes the arrange run it takes down: `runs.destroys` on the destroy points at it, and the list
   (`RunSummary.StillThere`, `DestroyedBy`) is counted from that. `destroys` is empty when the worker cannot tell.
 - `tests/fixtures/typed-request.v3.json` is read by both test suites: a change to the JSON must pass both
@@ -112,6 +116,20 @@ untouched. Static site, no server, no accounts, no secrets.
   failed, with the most common error.
 - Examples use the case-management test API and made-up names only (`user-01`, `Team Support`, `LR-001`).
 
+## The server part
+
+`server/` is one Vercel function behind `/api/*`, and the same code inside `npm run dev` (`vite.config.ts`). It stays
+small: `app.ts` (the routes), `auth.ts` (SignInKit: the central sign-in online, the developer sign-in locally),
+`worker-keys.ts` (AppKeys), `database.ts` (the role `arrange_site`, which manages keys and cannot read a run).
+`scripts/build-vercel.mjs` puts it with `dist/` into `.vercel/output`.
+
+To sign in locally, put this in `.env.local` (git-ignored): `SIGNIN_DEV=on`, `ARRANGE_URL` (a worker started with
+`ARRANGE_REQUIRE_KEYS=on`) and `ARRANGE_SITE_DATABASE_URL` (its database; any role that may write
+`arrange.app_keys`). Without them the site works and shows no sign-in.
+
+Rules, with tests in `tests/server.test.ts`: no key without a sign-in or for another site; the key only reads; the
+developer sign-in never counts on a hosting platform; `/api/health` asks no database, so that can sleep.
+
 ## Commands
 
 | Command | What |
@@ -121,7 +139,7 @@ untouched. Static site, no server, no accounts, no secrets.
 | `npm run check` | The gate: typecheck, lint, tests (fails on skipped or todo tests), settings check, build |
 | `npm run worker` | The sample C# worker with a local PostgreSQL (`scripts/dotnet.mjs`, `compose.yaml`; needs Docker Desktop) |
 | `npm run check:dotnet` | The C# tests (.NET 10 SDK and Docker Desktop; each database test makes and drops a database of its own). Not part of `npm run check`, which also has to run without .NET: run both when the contract or `dotnet/` changes |
-| `npm run build` | `dist/` plus `dist/version.json` |
+| `npm run build` | `dist/` with `dist/version.json`, and `.vercel/output` (the site and its function) |
 | `npm run sample` | Rewrites `public/examples/sample.ndjson`; `tests/sample.test.ts` fails when it is out of date |
 | `npm run recorder` | Builds `public/recorder.mjs`, `arrange.mjs`, `arrange-contract.mjs` and `arrange-blueprint.mjs` (`MODULES` in `scripts/build-recorder.mjs`); `tests/recorder.test.ts` and `tests/arrange-runner.test.ts` fail when they are out of date |
 | `npm run schemas` | Writes the v2 schemas in `public/schemas/` from `contract.ts` and the v3 ones from `typed.ts` (the v1 files stay as published); `tests/arrange-contract.test.ts` fails when they are out of date |
@@ -334,7 +352,7 @@ The plan as first written:
 - Controls are SjoerdUi elements (`@sjoerdvanloon/ui` 0.19.1, vendored in `vendor/` with its receipt and the
   distribution test `tests/vendor.test.ts`); plain buttons and fields use SjoerdUi's `--sj-*` tokens. To upgrade, copy
   the canonical archive another app pins for a tagged version, never an untagged one.
-- Settings: the site reads none; the worker reads `ARRANGE_DATABASE_URL` and `ARRANGE_REQUIRE_KEYS` (both optional). A new one goes into `settings.json` and `.env.example` in the same change; online values live in
+- Settings: `settings.json` says what each is for; `hosted: required` ones must be on Vercel (production), or its build stops. A new one goes into `settings.json` and `.env.example` in the same change; online values live in
   Infisical (project `resourcegraph`, `prod`). `docs/DEPLOYMENT.md` says who writes which.
 - `npm run sample` after changing the simulator, then commit the new sample; `npm run recorder` after changing the
   recorder, the runner, `contract.ts` or `blueprint.ts`, then commit the built `public/*.mjs`; `npm run schemas` after
@@ -346,14 +364,14 @@ The worker's side (Render, Neon, its settings and first set-up) is in [`docs/DEP
 `SchemaVersion` needs `npm run online:setup -- --tables` before the merge to `main`. A setting the worker starts needing
 goes into `render.yaml` too.
 
-Static site on Vercel (`vercel.json`: Vite, `dist`), project `resourcegraphv1`, address
+The site and its function on Vercel (`vercel.json`, `.vercel/output`), project `resourcegraphv1`, address
 `resourcegraph.sjoerdvanloon.nl`. Connected to this GitHub repo: **a push to `main` deploys production**, another branch
 gets a preview; no hand deploy. `/version.json` is written at the end of the build (`scripts/write-version.mjs`,
 HealthKit 0.3 schema, commit from `VERCEL_GIT_COMMIT_SHA`, `Cache-Control: no-store`). After a push, check that the live
 `/version.json` names the pushed commit.
 
-Like WFC Playground and Shoot Them V2, it goes live without the central sign-in, FeedbackKit, ErrorLog, HealthKit or
-BlueprintKit: it has no server, no accounts and no data of its own. Of the shared modules it uses only SjoerdUi.
+Of the shared modules it uses SjoerdUi, SignInKit and AppKeys. FeedbackKit, ErrorLog, HealthKit, BlueprintKit and
+AppKeys' page to manage keys come next, now that it has a server part.
 
 ## User requirements
 

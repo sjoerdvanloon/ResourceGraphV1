@@ -23,7 +23,7 @@ export class RunsHome {
   constructor(root: HTMLElement, app: ArrangeApp) {
     this.#root = root;
     this.#app = app;
-    this.#worker = new WorkerRuns((stream) => app.openLiveView(stream, true));
+    this.#worker = new WorkerRuns((stream) => app.openLiveView(stream, true), app.deps.session);
   }
 
   setStatus(text: string): void {
