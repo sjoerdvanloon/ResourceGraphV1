@@ -29,7 +29,7 @@
   "dependencies": {
     "@sjoerdvanloon/appkeys": "file:vendor/sjoerdvanloon-appkeys-0.5.0.tgz",
     "@sjoerdvanloon/signinkit": "file:vendor/sjoerdvanloon-signinkit-0.14.0.tgz",
-    "@sjoerdvanloon/ui": "file:vendor/sjoerdvanloon-ui-0.19.0.tgz",
+    "@sjoerdvanloon/ui": "file:vendor/sjoerdvanloon-ui-0.19.1.tgz",
     "graphology": "^0.26.0",
     "pg": "^8.23.1",
     "sigma": "^4.0.6"
