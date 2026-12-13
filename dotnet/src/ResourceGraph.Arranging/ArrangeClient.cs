@@ -12,7 +12,10 @@ public sealed record ArrangeClientOptions(string Environment, ArrangeScope Scope
     public Action<WireAccepted>? Started { get; init; }
 }
 
-/// <summary>Sends graphs to a worker and waits for them. The HttpClient's BaseAddress is the worker.</summary>
+/// <summary>
+/// Sends graphs to a worker and waits for them. The HttpClient's BaseAddress is the worker; for a worker that needs a key,
+/// set it on the HttpClient: <c>http.DefaultRequestHeaders.Authorization = new("Bearer", key)</c>.
+/// </summary>
 public sealed class ArrangeClient(HttpClient http, ArrangeClientOptions options)
 {
     private const int WaitSeconds = 20;
@@ -64,7 +67,7 @@ public sealed class ArrangeClient(HttpClient http, ArrangeClientOptions options)
     private static async Task<T> ReadAsync<T>(HttpResponseMessage response, CancellationToken ct)
     {
         if (response.IsSuccessStatusCode) return await response.Content.ReadFromJsonAsync<T>(ArrangeJson.Options, ct) ?? throw new ArrangeException("The worker sent an empty answer.");
-        var reasons = response.StatusCode is HttpStatusCode.BadRequest or HttpStatusCode.Conflict or HttpStatusCode.ServiceUnavailable && response.Content.Headers.ContentType?.MediaType == "application/json"
+        var reasons = response.StatusCode is HttpStatusCode.BadRequest or HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden or HttpStatusCode.Conflict or HttpStatusCode.ServiceUnavailable && response.Content.Headers.ContentType?.MediaType == "application/json"
             ? (await response.Content.ReadFromJsonAsync<WireProblem>(ArrangeJson.Options, ct))?.Errors : null;
         throw new ArrangeException(reasons is { Count: > 0 } ? $"The worker refused the request. {string.Join(" ", reasons)}" : $"The worker answered {(int)response.StatusCode} {response.ReasonPhrase}.");
     }

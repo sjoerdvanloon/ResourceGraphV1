@@ -161,10 +161,36 @@ The JSON is contract version 3: [request](../public/schemas/arrange-request.v3.j
 - The worker makes passwords; a request never has one. A spec property named like a secret is refused.
 - They are returned once, only to the caller that holds the claim. They are not in the events, the live view,
   `GET /api/arrange/{id}`, the database or the worker's log; an error text that quotes one is cleaned.
-- There is no sign-in yet, so the worker answers **only this computer**. `AllowRemoteCallers` turns that off; use it only
-  with `app.MapArranging().RequireAuthorization()` and https.
+- Without keys the worker answers **only this computer**.
+
+## Keys: callers on other computers
+
+```csharp
+builder.Services.AddArranging(options => options.RequireKeys = true).Add<UserArranger>().SaveInPostgres(address);
+```
+
+Then every call needs a key in the `Authorization` header, also from this computer, and any computer may call. The sample
+worker does this with `ARRANGE_REQUIRE_KEYS=on`. Put https in front: a key is as good as a password.
+
+| Right | What the key may do |
+| --- | --- |
+| `arrange:read` | See the runs, their results without secrets, and their events. Every key may do this |
+| `arrange:run` | Arrange |
+| `arrange:destroy` | Destroy, also what another caller made |
+
+- **Make one:** `npm run --silent worker:key -- "Pipeline A" | Set-Clipboard`. It is written once; only its hash is kept.
+  `--rights arrange:run,arrange:destroy` and `--days 30` change the defaults (all rights, 90 days). With
+  `ARRANGE_DATABASE_URL` set it goes into that database instead of the local one.
+- **Use it:** `http.DefaultRequestHeaders.Authorization = new("Bearer", key)` on the client's `HttpClient`. Keep it in the
+  pipeline's own secrets store. The demo reads `ARRANGE_URL` and `ARRANGE_KEY`.
+- **Stop one:** set `revoked_at` in `arrange.app_keys`. The next call with it gets 401; a live view that is open stays
+  open until the run ends.
+- The keys and the table are in the format of [AppKeys](https://github.com/sjoerdvanloon/AppKeysV1), which is TypeScript
+  and cannot run here, so its admin page can manage them.
+- With another check of your own, leave this off and use `AllowRemoteCallers` with
+  `app.MapArranging().RequireAuthorization()`.
 
 ## Not there yet
 
-- Calling a worker on another computer (needs keys), and sharing things between test runs.
+- Sharing things between test runs.
 - A published NuGet package: for now, reference the project.

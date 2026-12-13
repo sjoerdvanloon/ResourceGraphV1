@@ -2,12 +2,13 @@ using CaseManagement.Contracts;
 using ResourceGraph.Arranging;
 
 // What a test project does: describe what it needs, arrange it, use the final objects, destroy it.
-// Start the worker first (dotnet run --project samples/CaseManagement.Worker).
+// Start the worker first (npm run worker), or set ARRANGE_URL and ARRANGE_KEY for one that is online.
 //   --cases 200   a longer run, with time to open the link and watch it build up
 //   --wait        press Enter before it is destroyed
 //   --keep        leave everything there
 var cases = Array.IndexOf(args, "--cases") is >= 0 and var at && at + 1 < args.Length ? int.Parse(args[at + 1]) : 12;
-using var http = new HttpClient { BaseAddress = new Uri("http://127.0.0.1:5310/") };
+using var http = new HttpClient { BaseAddress = new Uri(Environment.GetEnvironmentVariable("ARRANGE_URL") is { Length: > 0 } url ? url : "http://127.0.0.1:5310/") };
+if (Environment.GetEnvironmentVariable("ARRANGE_KEY") is { Length: > 0 } key) http.DefaultRequestHeaders.Authorization = new("Bearer", key);
 var arranger = new ArrangeClient(http, new ArrangeClientOptions("test-03", new ArrangeScope(Pipeline: "local", Suite: "Case handling"))
 {
     Options = new ArrangeOptions(Concurrency: 4),

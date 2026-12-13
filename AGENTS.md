@@ -68,7 +68,9 @@ untouched. Static site, no server, no accounts, no secrets.
   (`npm run check` and `npm run check:dotnet`), and after release is a new version.
 - Rules that must keep holding, each with a test in `WorkerTests.cs`: a password reaches only the caller with the claim,
   once, and never an event, a log, a plain GET or the site; only `ArrangeRetryException` is retried; nothing is made
-  before the whole request is checked; without sign-in only this computer may call, by address and by host name.
+  before the whole request is checked; without keys only this computer may call, by address and by host name.
+- `ArrangeKeys.cs` checks keys in AppKeys' format (`RequireKeys`): a new endpoint under `/api/arrange` needs a key by
+  itself, and asks for a right with `Missing(…)` when it changes something. Never log a key or put one in an address.
 - And in `PostgresTests.cs`: a resource is on record before its arranger is called; when that save fails it is not
   called; no password is in the database; a run whose worker is gone is ended, never continued; one whose worker is still there
   is left alone; `CleanAsync` never deletes a run whose resources are still there.
@@ -259,14 +261,13 @@ until then):
 
 ## Later: running as a service
 
-Partly built: the C# worker (`dotnet/`) has the API below for contract version 3, on the caller's own computer, with
-its runs in PostgreSQL. The site itself stays a static page and keeps its own runs in the browser. Not built: callers on
-other computers, shared resources between runs, and the same API for blueprints (version 2). Choices that changed the plan below:
+Partly built: the C# worker (`dotnet/`) has the API below for contract version 3, locally or for callers with a key, with
+its runs in PostgreSQL. The site itself stays a static page and keeps its own runs in the browser. Not built: shared resources between runs, and the same API for blueprints (version 2). Choices that changed the plan below:
 
 - The workers are C#, because the code that makes things shares the caller's classes. JobKit and AppKeys are TypeScript
   kits and cannot run inside it. A run stays with the worker that started it (a lease), and interrupted runs are ended
   instead of resumed. For callers on other
-  computers it would check keys in the AppKeys format itself, or sit behind a small TypeScript front that uses the kit.
+  computers it checks keys in the AppKeys format itself (`arrange.app_keys`).
 - Its tables are `arrange.runs`, `arrange.run_resources` and `arrange.run_events` (`PostgresRunStore.cs`), not the ones
   below. Secrets in a result go through the one-time claim and are never stored: a restart before the claim loses the
   passwords, and the run should then be destroyed and made again.
@@ -333,7 +334,7 @@ The plan as first written:
 - Controls are SjoerdUi elements (`@sjoerdvanloon/ui` 0.19.0, vendored in `vendor/` with its receipt and the
   distribution test `tests/vendor.test.ts`); plain buttons and fields use SjoerdUi's `--sj-*` tokens. To upgrade, copy
   the canonical archive another app pins for a tagged version, never an untagged one.
-- Settings: the site reads none; the worker reads `ARRANGE_DATABASE_URL` (optional). A new one goes into `settings.json` and `.env.example` in the same change; values would live in
+- Settings: the site reads none; the worker reads `ARRANGE_DATABASE_URL` and `ARRANGE_REQUIRE_KEYS` (both optional). A new one goes into `settings.json` and `.env.example` in the same change; values would live in
   Infisical (project `resourcegraph`). There is no `.infisical.yaml` because there is no Infisical project yet.
 - `npm run sample` after changing the simulator, then commit the new sample; `npm run recorder` after changing the
   recorder, the runner, `contract.ts` or `blueprint.ts`, then commit the built `public/*.mjs`; `npm run schemas` after
