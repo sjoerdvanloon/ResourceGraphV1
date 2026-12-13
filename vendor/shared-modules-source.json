@@ -3,12 +3,12 @@
     {
       "name": "@sjoerdvanloon/ui",
       "repository": "https://github.com/sjoerdvanloon/SjoerdUiV1",
-      "version": "0.19.0",
-      "commit": "e0e360c71cf3e96bf5198d21a995166eadf4d182",
-      "archive": "vendor/sjoerdvanloon-ui-0.19.0.tgz",
-      "integrity": "sha512-ri4zNKZXso0stkBVZrQ0njUYBYA2WBv/AXgxYUUPWfOZcN+jzNGfL0TDIDQ0ErSGM4W0uLta/Kx/GLtnmYbAig==",
-      "copiedFrom": "sjoerdvanloon/DreamQuesterV1",
-      "note": "The canonical archive (rule 7): packed once, with npm pack, from a clean clone of tag v0.19.0 with core.autocrlf=false; the same bytes DreamQuesterV1 and LibraryTrackerV1 vendor. The filter and state toggles, sliders, tabs, stat tiles, switch and empty state of the whole page."
+      "version": "0.19.1",
+      "commit": "a14f1550e4dffe15e7e31b7f402b2345a1c1bcda",
+      "archive": "vendor/sjoerdvanloon-ui-0.19.1.tgz",
+      "integrity": "sha512-lC5gc4t0l4fvBvZ4vmB+KSfJqtR3cofuzMFPKe/Nk7Z4vVZKSPZqWGkVSIu/5NNf+p3CJPYqKX9uiEpK1fhijg==",
+      "copiedFrom": "sjoerdvanloon/FilmAgendaV1",
+      "note": "The canonical archive (rule 7): packed once, with npm pack, from a clean clone of tag v0.19.1 with core.autocrlf=false; the same bytes FilmAgendaV1 vendors. The filter and state toggles, sliders, tabs, stat tiles, switch and empty state of the whole page."
     }
   ]
 }

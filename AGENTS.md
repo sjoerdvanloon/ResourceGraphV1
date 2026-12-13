@@ -331,7 +331,7 @@ The plan as first written:
 - A change to the event format updates `src/core/events.ts`, the README's table and `public/console-examples.html`
   together. A breaking change is a new version: `parseEvent` keeps reading versions 1 and 2.
 - Text from logs and streams is untrusted: only `textContent`, never `innerHTML`.
-- Controls are SjoerdUi elements (`@sjoerdvanloon/ui` 0.19.0, vendored in `vendor/` with its receipt and the
+- Controls are SjoerdUi elements (`@sjoerdvanloon/ui` 0.19.1, vendored in `vendor/` with its receipt and the
   distribution test `tests/vendor.test.ts`); plain buttons and fields use SjoerdUi's `--sj-*` tokens. To upgrade, copy
   the canonical archive another app pins for a tagged version, never an untagged one.
 - Settings: the site reads none; the worker reads `ARRANGE_DATABASE_URL` and `ARRANGE_REQUIRE_KEYS` (both optional). A new one goes into `settings.json` and `.env.example` in the same change; online values live in
