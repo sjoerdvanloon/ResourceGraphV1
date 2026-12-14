@@ -16,7 +16,8 @@ services:
         - dotnet/**
         - render.yaml
         - .dockerignore
-        - scripts/write-version.mjs
+        - scripts/version-file.mjs
+        - vendor/sjoerdvanloon-healthkit-*.tgz
       ignoredPaths:
         - dotnet/tests/**
         - dotnet/**/*.md
