@@ -131,7 +131,7 @@ export function appBlueprint(context?: SystemContext): Promise<Blueprint> {
       () => describeErrorLog({ capture: context ? (context.errors.capture() ?? null) : undefined, env: shown, wired: ["central"], healthIds: "errorlog" }),
       () => describeFeedback({ active: feedbackSettings(env) ? "central" : null, env: shown, wired: ["central"], healthIds: "feedback" }),
       block({ id: "health", kind: "health", label: "Health", modes: [
-        mode({ id: "healthkit", label: "HealthKit on /admin", provider: "healthkit", role: "active", steps: [built("@sjoerdvanloon/healthkit@0.4.1"), wired(), tested("local", { ref: "tests/admin.test.ts" }), live()] }),
+        mode({ id: "healthkit", label: "HealthKit on /admin", provider: "healthkit", role: "active", steps: [built("@sjoerdvanloon/healthkit@0.6.0"), wired(), tested("local", { ref: "tests/admin.test.ts" }), live()] }),
       ] }),
     ],
     ...(context ? { health: () => systemHealth(context) } : {}),
