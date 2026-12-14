@@ -9,7 +9,7 @@
   },
   "scripts": {
     "dev": "vite",
-    "build": "node scripts/check-settings.mjs && vite build && node scripts/write-version.mjs ResourceGraph dist && node scripts/build-vercel.mjs",
+    "build": "node scripts/check-settings.mjs && vite build && node scripts/version-file.mjs ResourceGraph dist && node scripts/build-vercel.mjs",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",

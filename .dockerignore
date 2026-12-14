@@ -1,7 +1,8 @@
 # Only what dotnet/Dockerfile copies.
 *
 !package.json
-!scripts/write-version.mjs
+!scripts/version-file.mjs
+!vendor/sjoerdvanloon-healthkit-*.tgz
 !dotnet
 **/bin
 **/obj

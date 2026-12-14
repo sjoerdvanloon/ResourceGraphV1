@@ -376,7 +376,7 @@ goes into `render.yaml` too.
 
 The site and its function on Vercel (`vercel.json`, `.vercel/output`), project `resourcegraphv1`, address
 `resourcegraph.sjoerdvanloon.nl`. Connected to this GitHub repo: **a push to `main` deploys production**, another branch
-gets a preview; no hand deploy. `/version.json` is written at the end of the build (`scripts/write-version.mjs`,
+gets a preview; no hand deploy. `/version.json` is written at the end of the build (`scripts/version-file.mjs`,
 HealthKit 0.3 schema, commit from `VERCEL_GIT_COMMIT_SHA`, `Cache-Control: no-store`). After a push, check that the live
 `/version.json` names the pushed commit.
 
