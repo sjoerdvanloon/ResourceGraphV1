@@ -816,7 +816,7 @@
       "importance": "feature",
       "module": {
         "name": "feedback-kit",
-        "version": "0.16.0"
+        "version": "0.18.0"
       },
       "modes": [
         {
@@ -834,7 +834,7 @@
               "detail": "In FeedbackKit since 0.3.0; runs on Node and Workers",
               "evidence": {
                 "kind": "module",
-                "ref": "feedback-kit@0.16.0"
+                "ref": "feedback-kit@0.18.0"
               }
             },
             {
@@ -902,7 +902,7 @@
               "detail": "In FeedbackKit since 0.1.0; runs on Node and Workers",
               "evidence": {
                 "kind": "module",
-                "ref": "feedback-kit@0.16.0"
+                "ref": "feedback-kit@0.18.0"
               }
             },
             {
@@ -937,7 +937,7 @@
               "detail": "In FeedbackKit since 0.1.0; runs on Node and Workers",
               "evidence": {
                 "kind": "module",
-                "ref": "feedback-kit@0.16.0"
+                "ref": "feedback-kit@0.18.0"
               }
             },
             {
@@ -972,7 +972,7 @@
               "detail": "In FeedbackKit since 0.6.0; runs on Node",
               "evidence": {
                 "kind": "module",
-                "ref": "feedback-kit@0.16.0"
+                "ref": "feedback-kit@0.18.0"
               }
             },
             {
@@ -1019,7 +1019,7 @@
               "state": "done",
               "evidence": {
                 "kind": "module",
-                "ref": "@sjoerdvanloon/healthkit@0.4.1"
+                "ref": "@sjoerdvanloon/healthkit@0.6.0"
               }
             },
             {
