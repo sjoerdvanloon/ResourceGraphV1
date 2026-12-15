@@ -12,7 +12,10 @@
 // A task asked for later than its predecessors allowed (a script that awaits one call before it asks for the next)
 // gets the task that finished just before it (within 10 ms) as an extra predecessor; a gap nothing explains is kept
 // as a fixed lag after its predecessors, or after the start of the run.
-import type { GraphStore, ResourceRecord } from "./store.ts";
+// A teardown delete (a delete call on a resource this run created) is asked for when its step started, else when its
+// resource's create ended, not when the resource was discovered. It needs that create and the deletes of what depends
+// on its resource or sits under it.
+import type { CallRecord, GraphStore, ResourceRecord } from "./store.ts";
 
 export type TaskStatus = "succeeded" | "failed" | "running";
 
@@ -21,6 +24,10 @@ export interface Task {
   kind: string;
   resources: string[];
   label: string;
+  /** "delete" for a call that deletes its resources. */
+  action?: "delete";
+  /** A delete of a resource this run created (a teardown). */
+  teardown?: boolean;
   queued: number;
   ready: number;
   start: number;
@@ -38,8 +45,9 @@ export interface Task {
 export interface Timeline {
   tasks: Task[];
   byId: Map<string, Task>;
-  /** The task that created each resource. */
+  /** The task that created each resource, and the last one that deleted it. */
   taskOf: Map<string, string>;
+  deleteOf: Map<string, string>;
   t0: number;
   end: number;
   makespan: number;
@@ -55,28 +63,41 @@ export function buildTimeline(store: GraphStore): Timeline {
   const lastTs = store.stats.lastTs ?? 0;
   const calls = [...store.calls.values()].sort((a, b) => a.start - b.start || order(a.id) - order(b.id));
   const taskOf = new Map<string, string>();
+  const deleteOf = new Map<string, string>();
   for (const call of calls)
     for (const id of call.resources) {
+      const deletes = call.action === "delete";
+      if (deletes) deleteOf.set(id, call.id);
       const existing = taskOf.get(id);
-      // The call that created it: a later successful call wins over an earlier failed one.
-      if (!existing || call.status === "succeeded" || store.calls.get(existing)?.status !== "succeeded") taskOf.set(id, call.id);
+      const prev = existing ? store.calls.get(existing) : undefined;
+      // The call that created it: a create wins over a delete, a later successful call over an earlier failed one.
+      const replaces = !prev || (prev.action === "delete" && !deletes) || ((prev.action === "delete") === deletes && (call.status === "succeeded" || prev.status !== "succeeded"));
+      if (replaces) taskOf.set(id, call.id);
     }
 
   const tasks: Task[] = [];
   const byId = new Map<string, Task>();
+  const teardown = new Set<string>();
   let t0 = Infinity;
   for (const call of calls) {
     const resources = call.resources.map((id) => store.resources.get(id)).filter((r): r is ResourceRecord => !!r);
     const first = resources[0];
     const start = call.start;
     const end = call.end ?? Math.max(lastTs, start);
-    const queued = Math.min(start, ...resources.map((r) => r.discoveredAt));
+    let queued = Math.min(start, ...resources.map((r) => r.discoveredAt));
+    const created = call.action === "delete" ? createdEnd(store, call, resources, lastTs) : undefined;
+    if (created !== undefined) {
+      teardown.add(call.id);
+      const step = call.step ? store.steps.get(call.step) : undefined;
+      queued = Math.min(start, step && step.start <= start ? step.start : created);
+    }
     t0 = Math.min(t0, queued);
+    const name = first?.label ?? first?.id;
     const task: Task = {
       id: call.id,
       kind: first?.type ?? "call",
       resources: call.resources,
-      label: first?.label ?? first?.id ?? call.label ?? call.id,
+      label: call.action === "delete" ? (call.label ?? `Delete ${name ?? call.id}`) : (name ?? call.label ?? call.id),
       queued,
       ready: queued,
       start,
@@ -87,6 +108,8 @@ export function buildTimeline(store: GraphStore): Timeline {
       lag: 0,
       index: tasks.length,
     };
+    if (call.action === "delete") task.action = "delete";
+    if (teardown.has(call.id)) task.teardown = true;
     tasks.push(task);
     byId.set(task.id, task);
   }
@@ -100,9 +123,9 @@ export function buildTimeline(store: GraphStore): Timeline {
     for (const id of task.resources) {
       const r = store.resources.get(id);
       if (!r) continue;
-      if (r.readyAt !== undefined) readyAt = Math.max(readyAt ?? -Infinity, r.readyAt);
-      const candidates = [...r.dependsOn.map((d) => taskOf.get(d)), r.via];
-      for (const c of candidates) {
+      // `resource.ready` is about its create; a teardown delete is ready when what it needs is done.
+      if (r.readyAt !== undefined && !task.teardown) readyAt = Math.max(readyAt ?? -Infinity, r.readyAt);
+      for (const c of neededFor(task, r, taskOf, deleteOf)) {
         const p = c ? byId.get(c) : undefined;
         if (!p || p === task || p.index >= task.index || p.end > task.start) continue;
         preds.add(p.id);
@@ -127,12 +150,34 @@ export function buildTimeline(store: GraphStore): Timeline {
     tasks,
     byId,
     taskOf,
+    deleteOf,
     t0,
     end,
     makespan: Math.max(0, end - t0),
     concurrency: given ?? peak,
     concurrencyInferred: given === undefined,
   };
+}
+
+/**
+ * The tasks a task needs for one of its resources: what the resource depends on and the call that found it; for a
+ * teardown delete, the resource's create and the deletes of what depends on it or sits under it.
+ */
+export function neededFor(task: Task, r: ResourceRecord, taskOf: ReadonlyMap<string, string>, deleteOf: ReadonlyMap<string, string>): (string | undefined)[] {
+  if (task.teardown) return [taskOf.get(r.id), ...[...r.dependedBy, ...r.children].map((d) => deleteOf.get(d))];
+  return [...r.dependsOn.map((d) => taskOf.get(d)), r.via];
+}
+
+/** When this run's create calls for a delete's resources ended; undefined when it created none of them. */
+function createdEnd(store: GraphStore, call: CallRecord, resources: readonly ResourceRecord[], lastTs: number): number | undefined {
+  let end: number | undefined;
+  for (const r of resources)
+    for (const id of r.calls) {
+      const c = store.calls.get(id);
+      if (!c || c.action === "delete" || c.start > call.start) continue;
+      end = Math.max(end ?? -Infinity, c.end ?? lastTs);
+    }
+  return end;
 }
 
 function order(callId: string): number {

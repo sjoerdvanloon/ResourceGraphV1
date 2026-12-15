@@ -478,6 +478,10 @@ button.small {
   background: var(--rg-done);
 }
 
+.bar.delete {
+  background: var(--rg-deleting);
+}
+
 .bar.critical {
   border: 1.5px solid var(--rg-selected, var(--sj-ink));
 }

@@ -188,8 +188,10 @@ function updateTiming(force = false): void {
       statChain.setAttribute("note", "nothing finished yet");
     }
   }
-  if (activeView === "waterfall" && (changed || force))
+  if (activeView === "waterfall" && (changed || force)) {
     waterfall.setData(timing.timeline, timing.path.map((s) => s.task));
+    byId("legend-delete").hidden = !timing.timeline?.tasks.some((t) => t.action === "delete");
+  }
   if (activeView === "waterfall" && force) waterfall.resize();
   if (activeView === "timing") {
     const key = `${version}:${fasterRange.value}`;

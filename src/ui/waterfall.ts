@@ -7,7 +7,7 @@ import type { Task, Timeline } from "../core/timing.ts";
 import { duration, el } from "./dom.ts";
 import type { Palette } from "./graph-view.ts";
 
-type Row = { type: "kind"; kind: string; count: number; meanMs: number } | { type: "task"; task: Task };
+type Row = { type: "kind"; kind: string; count: number; deletes: number; meanMs: number } | { type: "task"; task: Task };
 
 const AXIS = 24;
 const ROW = 16;
@@ -100,7 +100,8 @@ export class Waterfall {
       const kinds = [...groups.entries()].sort((a, b) => a[1][0].start - b[1][0].start);
       for (const [kind, list] of kinds) {
         const mean = list.reduce((s, t) => s + (t.end - t.start), 0) / list.length;
-        rows.push({ type: "kind", kind, count: list.length, meanMs: mean });
+        const deletes = list.filter((t) => t.action === "delete").length;
+        rows.push({ type: "kind", kind, count: list.length, deletes, meanMs: mean });
         for (const task of list) rows.push({ type: "task", task });
       }
     }
@@ -183,7 +184,7 @@ export class Waterfall {
       if (row.type === "kind") {
         ctx.fillStyle = p.label;
         ctx.font = "600 12px system-ui, sans-serif";
-        ctx.fillText(`${row.kind} · ${row.count} call${row.count === 1 ? "" : "s"} · mean ${duration(row.meanMs)}`, 8, y + HEADER / 2 + 2);
+        ctx.fillText(`${row.kind} · ${callCount(row.count, row.deletes)} · mean ${duration(row.meanMs)}`, 8, y + HEADER / 2 + 2);
         ctx.font = "12px system-ui, sans-serif";
         ctx.fillStyle = line;
         ctx.fillRect(0, y + HEADER - 1, width, 1);
@@ -197,6 +198,12 @@ export class Waterfall {
         ctx.fillRect(0, y, width, ROW);
       }
       const critical = this.#critical.has(t.id);
+      const deleting = t.action === "delete";
+      // A delete row gets a stripe in the delete colour before its label ("Delete …").
+      if (deleting) {
+        ctx.fillStyle = p.states.deleting;
+        ctx.fillRect(2, mid - 5, 3, 10);
+      }
       ctx.fillStyle = critical ? p.label : muted;
       ctx.font = critical ? "600 11px system-ui, sans-serif" : "11px system-ui, sans-serif";
       ctx.fillText(clip(ctx, t.label, LABEL - 14), 8, mid);
@@ -214,9 +221,9 @@ export class Waterfall {
         ctx.fillStyle = withAlpha(p.states.pending, 0.45);
         ctx.fillRect(xr, mid - 3, xs - xr, 6);
       }
-      const deleting = this.#store.calls.get(t.id)?.action === "delete";
-      const state = t.status === "succeeded" ? (deleting ? "deleted" : "done") : t.status === "failed" ? "failed" : deleting ? "deleting" : "in_progress";
-      ctx.fillStyle = p.states[state];
+      // Delete calls in the delete colour (see-through while running), so they never read as a create.
+      if (deleting) ctx.fillStyle = t.status === "failed" ? p.states.failed : withAlpha(p.states.deleting, t.status === "running" ? 0.55 : 1);
+      else ctx.fillStyle = p.states[t.status === "succeeded" ? "done" : t.status === "failed" ? "failed" : "in_progress"];
       ctx.fillRect(xs, mid - 5, xe - xs, 10);
       const attempts = this.#store.calls.get(t.id)?.attempts ?? [];
       if (attempts.length > 1) {
@@ -281,6 +288,12 @@ export class Waterfall {
     this.#tip.style.left = `${Math.max(4, x)}px`;
     this.#tip.style.top = `${Math.min(y, parent.height - 80)}px`;
   }
+}
+
+/** "3 calls", or "2 creates, 1 delete" when some of them delete. */
+function callCount(count: number, deletes: number): string {
+  const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+  return deletes ? `${plural(count - deletes, "create")}, ${plural(deletes, "delete")}` : plural(count, "call");
 }
 
 function clip(ctx: CanvasRenderingContext2D, text: string, max: number): string {

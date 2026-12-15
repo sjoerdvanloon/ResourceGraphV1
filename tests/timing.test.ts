@@ -5,6 +5,7 @@ import { caseManagement } from "../src/core/sim/case-management.ts";
 import { Simulation } from "../src/core/sim/engine.ts";
 import { SCENARIOS } from "../src/core/sim/scenarios.ts";
 import { GraphStore } from "../src/core/store.ts";
+import { buildStepModel } from "../src/core/steps.ts";
 import { buildTimeline, criticalPath, impact, kindStats, percentile, reschedule } from "../src/core/timing.ts";
 
 function storeOf(events: GraphEvent[]): GraphStore {
@@ -123,4 +124,73 @@ test("percentile uses the nearest rank", () => {
   assert.equal(percentile([], 0.95), 0);
   assert.equal(percentile([1, 2, 3, 4, 5, 6, 7, 8, 9, 10], 0.95), 10);
   assert.equal(percentile([1, 2, 3, 4, 5, 6, 7, 8, 9, 10], 0.5), 5);
+});
+
+/** Activate a user and a risk category (needing the user), then tear both down in reverse order in a later step. */
+function teardown(withSteps = true): GraphEvent[] {
+  const step = (id: string) => (withSteps ? { step: id } : {});
+  const events: GraphEvent[] = [
+    { event: "run.info", ts: 0, concurrency: 2 },
+    { event: "step.started", ts: 0, step: "a", label: "Activate 2 resources" },
+    { event: "resource.discovered", ts: 0, id: "u", type: "User", label: "user-01" },
+    { event: "resource.discovered", ts: 0, id: "r", type: "RiskCategory", label: "cat-01" },
+    { event: "edge.added", ts: 0, from: "r", to: "u", kind: "depends" },
+    { event: "resource.ready", ts: 0, id: "u" },
+    { event: "call.started", ts: 0, call: "c1", resource: "u", operation: "activateUser", collection: "User", ...step("a") },
+    { event: "call.succeeded", ts: 100, call: "c1" },
+    { event: "resource.ready", ts: 100, id: "r" },
+    { event: "call.started", ts: 100, call: "c2", resource: "r", operation: "activateRiskCategory", collection: "RiskCategory", ...step("a") },
+    { event: "call.succeeded", ts: 250, call: "c2" },
+    { event: "step.ended", ts: 250, step: "a" },
+    { event: "step.started", ts: 3000, step: "d", label: "Destroy 2 resources" },
+    { event: "call.started", ts: 3000, call: "x1", resource: "r", action: "delete", label: "Delete RiskCategory 'cat-01'", operation: "deleteRiskCategory", collection: "RiskCategory", ...step("d") },
+    { event: "call.succeeded", ts: 3050, call: "x1" },
+    { event: "call.started", ts: 3050, call: "x2", resource: "u", action: "delete", operation: "deleteUser", collection: "User", ...step("d") },
+    { event: "call.succeeded", ts: 3080, call: "x2" },
+    { event: "step.ended", ts: 3080, step: "d" },
+  ];
+  return withSteps ? events : events.filter((e) => e.event !== "step.started" && e.event !== "step.ended");
+}
+
+test("timing: a teardown delete is labelled as a delete and asked for when its step started", () => {
+  const tl = buildTimeline(storeOf(teardown()));
+  const delCategory = tl.byId.get("x1");
+  const delUser = tl.byId.get("x2");
+  assert.equal(delCategory?.action, "delete");
+  assert.equal(delCategory?.label, "Delete RiskCategory 'cat-01'", "the call's own label");
+  assert.equal(delUser?.label, "Delete user-01", "no label on the call: Delete and the resource's name");
+  assert.equal(tl.byId.get("c1")?.action, undefined);
+  assert.equal(tl.byId.get("c1")?.label, "user-01");
+  assert.deepEqual([delCategory?.queued, delCategory?.ready, delCategory?.start], [3000, 3000, 3000], "no wait from the start of the run");
+  // The user's delete needs the category's delete (the category depends on the user).
+  assert.deepEqual(delUser?.preds.sort(), ["c1", "x1"]);
+  assert.deepEqual([delUser?.queued, delUser?.ready, delUser?.start], [3000, 3050, 3050]);
+  assert.equal(tl.taskOf.get("u"), "c1", "a resource's task stays its create, not its delete");
+  assert.equal(tl.taskOf.get("r"), "c2");
+});
+
+test("timing: without steps a teardown delete is asked for when its resource's create ended", () => {
+  const tl = buildTimeline(storeOf(teardown(false)));
+  assert.equal(tl.byId.get("x1")?.queued, 250);
+  assert.equal(tl.byId.get("x2")?.queued, 100);
+});
+
+test("timing: teardown waits are not counted from the start of the run", () => {
+  const tl = buildTimeline(storeOf(teardown()));
+  assert.equal(tl.makespan, 3080);
+  assert.equal(reschedule(tl, (t) => t.end - t.start).makespan, 3080, "the teardown stays after the arrange");
+  const path = criticalPath(tl);
+  assert.deepEqual(path.slice(-2).map((s) => s.task), ["x1", "x2"]);
+  const stats = kindStats(tl, path);
+  const user = stats.find((s) => s.kind === "User");
+  assert.equal(user?.waitSlotMs, 0);
+  assert.equal(user?.waitDependenciesMs, 25, "the user's delete waited 50 ms for the category's delete, its create nothing");
+  const model = buildStepModel(storeOf(teardown()), tl);
+  const deletes = model.nodes.filter((n) => n.operation.startsWith("delete"));
+  assert.deepEqual(Object.fromEntries(deletes.map((n) => [n.name, n.waitMs])), { "Delete risk category": 0, "Delete user": 50 });
+  // Between steps a delete needs its create and the deletes of what depends on it, never the create of a dependency.
+  const name = (key: string) => model.byKey.get(key)?.name;
+  const needs = (step: string) => model.nodes.find((n) => n.name === step)?.needs.map(name).sort();
+  assert.deepEqual(needs("Delete user"), ["Activate user", "Delete risk category"]);
+  assert.deepEqual(needs("Delete risk category"), ["Activate risk category"]);
 });

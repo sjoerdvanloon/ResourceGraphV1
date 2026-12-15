@@ -4,7 +4,7 @@
 // per kind: operation "create <kind>", collection <kind>. Pure TypeScript, no DOM.
 import { GraphStore, type CallRecord } from "./store.ts";
 import type { GraphEvent } from "./events.ts";
-import { buildTimeline, criticalPath, percentile, reschedule, type PathStep, type Task, type Timeline } from "./timing.ts";
+import { buildTimeline, criticalPath, neededFor, percentile, reschedule, type PathStep, type Task, type Timeline } from "./timing.ts";
 
 /** "collection" and "wave" columns; "attr:<name>" keeps collection columns and splits each step per attribute value. */
 export type GroupBy = "collection" | "wave" | `attr:${string}`;
@@ -217,7 +217,7 @@ export function buildStepModel(store: GraphStore, tl: Timeline, groupBy: GroupBy
     for (const id of task.resources) {
       const r = store.resources.get(id);
       if (!r) continue;
-      const sources = [...r.dependsOn.map((d) => tl.taskOf.get(d)), r.via];
+      const sources = neededFor(task, r, tl.taskOf, tl.deleteOf);
       for (const s of sources) {
         const from = s ? nodeOf.get(s) : undefined;
         if (!from || from === to) continue;

@@ -117,7 +117,9 @@ most worth speeding up. On opening the page the newest saved run is shown.
   big run.
 - **Waterfall**: every call on one time axis, grouped by kind: a thin line while it waits for its dependencies, a light
   bar while it waits for a free slot, a solid bar while it runs (a red tick per retry). Calls on the critical path are
-  outlined; "Critical path only" hides the rest. Hover for the times, click for the details.
+  outlined; "Critical path only" hides the rest. A delete call has its own label ("Delete …", the call's label), a
+  stripe before it and a bar in the delete colour, so it never reads as a second create of the same resource. Hover for
+  the times, click for the details.
 - **Timing**: the makespan, the concurrency, and per kind the number of calls, total, mean and p95 duration, the mean
   wait for dependencies and for a slot, and the time on the critical path. Above it, **where speeding up helps most**
   (below).
@@ -150,6 +152,9 @@ What it can and cannot tell:
 - A queue that hands out slots first come, first served can get slower when some calls get faster (they change the
   order); the table shows that as "slower" rather than hiding it.
 - Batch calls are one call: making a kind faster makes its batches faster.
+- A teardown delete (`action: "delete"` on a resource the same run created) is asked for when its step started, or
+  when its resource's create ended when it has no step, never at the start of the run. It needs that create and the
+  deletes of what depends on its resource or sits under it, so a teardown run counts no waiting before its teardown.
 - The concurrency comes from the run (`run.info`); when it is missing, the peak number of calls in flight is used.
 
 ## Runs
