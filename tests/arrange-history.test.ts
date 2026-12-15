@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { EXAMPLE_ARRANGEMENTS, EXAMPLE_BLOCKS } from "../src/core/arrange/examples.ts";
-import { arrangementOf, arrangementStats, health, latestRuns, pipelineSeries, seedHistory } from "../src/core/arrange/history.ts";
+import { arrangementOf, arrangementStats, arrangeRun, health, isSimulatedHistory, latestRuns, noSeedAsked, pipelineSeries, seedHistory, shouldSeed } from "../src/core/arrange/history.ts";
 import { flakySteps, suggestions, topSentence } from "../src/core/arrange/insights.ts";
 import { MemoryArrangeStore, newId } from "../src/core/arrange/store.ts";
-import { makeRun, metaOf } from "../src/core/runs.ts";
+import { makeRun, MemoryRunStore, metaOf } from "../src/core/runs.ts";
 
 const runs = seedHistory(EXAMPLE_ARRANGEMENTS, EXAMPLE_BLOCKS, Date.parse("2026-12-11T09:00:00Z")).map(makeRun);
 const metas = runs.map(metaOf);
@@ -17,6 +17,44 @@ test("arrange history: ten pipelines of every example, tagged and named", () => 
   assert.equal(arrangementOf({ scenario: "case-management" }), undefined);
   // Runs are a day apart and in the past.
   assert.ok(metas.every((m) => m.createdAt < "2026-12-11T09:00:00Z"));
+});
+
+test("arrange history: ?noseed keeps the simulated history away; it is only made on a first visit", () => {
+  assert.equal(noSeedAsked(""), false);
+  assert.equal(noSeedAsked("?noseed"), true);
+  assert.equal(noSeedAsked("?x=1&noseed=1"), true);
+  assert.equal(noSeedAsked("?noseed=0"), false);
+  assert.equal(noSeedAsked("?noseed=False"), false);
+  assert.equal(noSeedAsked("?noseeds"), false);
+  assert.equal(shouldSeed([], false, ""), true, "a first visit");
+  assert.equal(shouldSeed([], false, "?noseed"), false, "asked not to");
+  assert.equal(shouldSeed([], true, ""), false, "made (or turned off) before");
+  assert.equal(shouldSeed(metas.slice(0, 1), false, ""), false, "there are arrange runs already");
+  // A run of another kind (a loaded log, a typed request without an arrangement id) is no reason to skip it.
+  assert.equal(shouldSeed([{ scenario: undefined }, { scenario: "arrange:" }, { scenario: "cases" }], false, ""), true);
+});
+
+test("arrange history: the simulated pipeline runs, apart from received and opened ones", () => {
+  assert.ok(metas.every(isSimulatedHistory), "the simulated history");
+  const leave = EXAMPLE_ARRANGEMENTS.find((a) => a.id === "leave-request-team")!;
+  const base = arrangeRun(leave, runs[0].events, 3);
+  assert.equal(isSimulatedHistory(base), true, "Arrange now");
+  const settings = { ...base.settings };
+  delete settings.pipeline;
+  assert.equal(isSimulatedHistory({ ...base, settings }), false, "a received request has no pipeline of its own");
+  assert.equal(isSimulatedHistory({ ...base, source: "recorded" }), false, "an opened result");
+  assert.equal(isSimulatedHistory({ source: "recorded", scenario: undefined }), false, "a loaded log");
+  assert.equal(isSimulatedHistory({ source: "simulated", scenario: "destroy:leave-request-team", settings: { pipeline: 3 } }), false, "a destroy run");
+  assert.equal(isSimulatedHistory({ source: "simulated", scenario: "arrange:", settings: { concurrency: 8 } }), false, "a typed request");
+});
+
+test("arrange history: deleting the simulated runs leaves the others in the store", async () => {
+  const store = new MemoryRunStore();
+  for (const r of runs.slice(0, 5)) await store.put(r);
+  const received = makeRun({ name: "E2E activation", source: "recorded", events: runs[0].events });
+  await store.put(received);
+  for (const m of (await store.list()).filter(isSimulatedHistory)) await store.remove(m.id);
+  assert.deepEqual((await store.list()).map((m) => m.name), ["E2E activation"]);
 });
 
 test("arrange history: the table's numbers per arrangement", () => {

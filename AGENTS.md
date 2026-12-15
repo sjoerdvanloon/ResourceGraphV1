@@ -22,9 +22,10 @@ untouched. The site is public and static; only the online worker's runs need a s
   default), `#runs/<run id>`, `#runs/live`, `#arrangements`, `#blueprint`, `#insights`.
 - The list (`runs-home.ts` in `#runs-home`): the ways in (Simulate a request, Open a file, Live), "Running now" (from
   `deps.current()`, refreshed by `tick()` from main.ts's UI loop), and the received runs with action, source, status,
-  started, duration and resources (`src/core/arrange/requests.ts`: `actionOf`, `runSourceLabel`, `runStatus`).
+  started, duration and resources (`src/core/arrange/requests.ts`: `actionOf`, `runSourceLabel`, `runStatus`), each
+  with Delete (`ArrangeApp.deleteRun`: asks, removes it from the RunStore, `runsChanged`).
 - One run (`#run-view`): the head (`run-page.ts` in `#run-head`: back, name, action and status badges, live progress,
-  Destroy this run / Destroyed by a later run, Download the result), then main.ts's run tools with the **live graph
+  Destroy this run / Destroyed by a later run, Download the result, Delete this run), then main.ts's run tools with the **live graph
   first** (views Graph, Hierarchy, Steps, Waterfall, Timing (dev), Handed over (`run-page.ts` in `#handed-view`), Trend
   (`InsightsPage.renderTrend` in `#trend-view`), Instances and Saved runs (dev)). The run bar shows only in the step
   views. The side panel: Playback, Live, Script (dev: the generic scenario simulator).
@@ -103,7 +104,10 @@ untouched. The site is public and static; only the online worker's runs need a s
   examples. A PostgreSQL-backed store would implement the same interface.
 - Arrange runs are ordinary saved runs in the RunStore: `scenario` is `arrange:<arrangement id>`, `settings` holds
   `revision`, `concurrency`, `pipeline`, `tests`, `testsFailed` (`src/core/arrange/history.ts`). A first visit gets a
-  simulated history of ten pipelines (`seedHistory`; localStorage `resourcegraph.arrange.seeded`).
+  simulated history of ten pipelines (`seedHistory`, `shouldSeed`; localStorage `resourcegraph.arrange.seeded`, the
+  date it was made or `off`). `?noseed` in the address turns it off for that browser; "Remove the simulated runs" on
+  the list deletes the simulated pipeline runs (`isSimulatedHistory`: simulated, an arrangement and a pipeline) and
+  turns it off too.
 - Import and export: one JSON file `{ format: "resourcegraph.arrange", version: 1, arrangements, blocks }`
   (`parseArrangeFile` checks untrusted input and trims every string).
 - The request/result contract with a calling system is `contract.ts` (version 2 with `action` arrange or destroy; version 1 is still read as arrange; JSON Schemas in `public/schemas/`,

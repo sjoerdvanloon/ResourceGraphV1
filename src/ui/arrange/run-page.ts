@@ -88,6 +88,11 @@ export class RunPage {
       download.addEventListener("click", () => this.#app.downloadResult(run));
       buttons.push(download);
     }
+    if (run && status !== "running") {
+      const remove = el("button", { text: "Delete this run", title: "Delete this run from this browser", attrs: { type: "button" } });
+      remove.addEventListener("click", () => void this.#app.deleteRun(run.id));
+      buttons.push(remove);
+    }
     const when = run ? new Date(run.createdAt).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "";
     const meta = run ? [runSourceLabel(run), `started ${when}`, `${run.summary.resources} resources`, status === "running" ? null : seconds(run.summary.makespanMs)].filter(Boolean).join(" · ") : "Events from a runner's stream (Live tab)";
     this.#head.replaceChildren(

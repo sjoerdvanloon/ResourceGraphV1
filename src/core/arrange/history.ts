@@ -1,5 +1,5 @@
 // Arrange runs as saved runs: how they are named and tagged in the RunStore, the simulated history a first visit
-// starts with, and what the Arrangements table and Insights read from them (time, sparkline, health, pipeline totals).
+// starts with (unless the address says `?noseed`), and what the Arrangements table and Insights read from them (time, sparkline, health, pipeline totals).
 import type { GraphEvent } from "../events.ts";
 import type { NewRun, RunMeta } from "../runs.ts";
 import { REUSE_SCOPES, resolve, type Arrangement, type Block, type Resolved, type Reuse } from "./blueprint.ts";
@@ -62,6 +62,33 @@ export function seedHistory(arrangements: readonly Arrangement[], blocks: readon
     i++;
   }
   return runs;
+}
+
+/** The page address setting that keeps the simulated history away: `?noseed` (`?noseed=0` or `=false` does not). */
+export const NO_SEED_PARAM = "noseed";
+
+/** Whether the page's query string (`location.search`) asks to start without the simulated history. */
+export function noSeedAsked(search: string): boolean {
+  const params = new URLSearchParams(search);
+  if (!params.has(NO_SEED_PARAM)) return false;
+  const value = (params.get(NO_SEED_PARAM) ?? "").trim().toLowerCase();
+  return value !== "0" && value !== "false";
+}
+
+/**
+ * Whether to make the simulated history now: only on a first visit (no arrange run saved, never made or turned off
+ * before) and when the address does not ask for `?noseed`.
+ */
+export function shouldSeed(metas: readonly Pick<RunMeta, "scenario">[], seededBefore: boolean, search: string): boolean {
+  return !seededBefore && !noSeedAsked(search) && !metas.some((m) => arrangementOf(m));
+}
+
+/**
+ * A simulated pipeline run: the simulated history a first visit gets, or a later "Arrange now" (both are named
+ * "<arrangement> · pipeline <n>"). A received request, an opened file or a destroy run is not one.
+ */
+export function isSimulatedHistory(meta: Pick<RunMeta, "scenario" | "source" | "settings">): boolean {
+  return meta.source === "simulated" && !!arrangementOf(meta) && meta.settings?.pipeline !== undefined;
 }
 
 /** The reuse most of an arrangement's steps have, for the table. */

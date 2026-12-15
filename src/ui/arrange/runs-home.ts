@@ -150,9 +150,16 @@ export class RunsHome {
       box.append(el("p", { class: "hint", text: "Nothing received yet: send a request above." }));
       return box;
     }
+    const simulated = this.#app.simulatedHistoryCount();
+    if (simulated) {
+      const remove = el("button", { class: "linklike", text: "Remove the simulated runs", attrs: { type: "button" } });
+      remove.addEventListener("click", () => void this.#app.removeSimulatedHistory());
+      box.append(el("p", { class: "hint runs-simulated" }, `${simulated} of these are simulated pipeline runs, made so there is something to look at (open the page with ?noseed to start without them). `, remove));
+    }
     const now = this.#app.deps.current();
     const shown = this.#all ? metas : metas.slice(0, SHOWN);
-    const table = el("table", { class: "table runs-requests" }, el("thead", {}, el("tr", {}, ...["Action", "Run", "Source", "Status", "Started", "Duration", "Resources"].map((h) => el("th", { text: h, attrs: { scope: "col" } })))));
+    const heads = ["Action", "Run", "Source", "Status", "Started", "Duration", "Resources"].map((h) => el("th", { text: h, attrs: { scope: "col" } }));
+    const table = el("table", { class: "table runs-requests" }, el("thead", {}, el("tr", {}, ...heads, el("th", { attrs: { scope: "col", "aria-label": "Actions" } }))));
     const body = el("tbody");
     for (const m of shown) body.append(this.#row(m, now?.playing === true && now.runId === m.id));
     table.append(body);
@@ -174,6 +181,9 @@ export class RunsHome {
     const open = el("button", { class: "linklike runs-open", text: m.name, attrs: { type: "button" } });
     open.addEventListener("click", () => void this.#app.openRunView(m.id, false));
     const when = new Date(m.createdAt);
+    // A run that is still playing can be deleted once it has ended.
+    const remove = running ? null : el("button", { class: "linklike runs-delete", text: "Delete", title: "Delete this run from this browser", attrs: { type: "button", "aria-label": `Delete ${m.name}` } });
+    remove?.addEventListener("click", () => void this.#app.deleteRun(m.id));
     return el(
       "tr",
       { class: running ? "running" : undefined },
@@ -184,6 +194,7 @@ export class RunsHome {
       el("td", { text: when.toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) }),
       el("td", { text: running ? "…" : seconds(m.summary.makespanMs) }),
       el("td", { class: "num", text: String(m.summary.resources) }),
+      el("td", {}, remove),
     );
   }
 }
