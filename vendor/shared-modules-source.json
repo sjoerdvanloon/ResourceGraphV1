@@ -33,12 +33,12 @@
     {
       "name": "@sjoerdvanloon/errorlog",
       "repository": "https://github.com/sjoerdvanloon/ErrorLogV1",
-      "version": "0.17.0",
-      "commit": "8c88d1725bd16f48ba7fd0d24cc5ffde93608667",
-      "archive": "vendor/sjoerdvanloon-errorlog-0.17.0.tgz",
-      "integrity": "sha512-/Mr6eS4jUVk1DSZDVNPoHa97zPijDZKzJu9ofzBI/fvHVSu7Nam4a2H1YNBsi3dTJStKwty8fVU/PY7SnCTUbg==",
-      "copiedFrom": "sjoerdvanloon/FilmAgendaV1",
-      "note": "Server capture (./host) and Admin · Errors."
+      "version": "0.18.0",
+      "commit": "7e74653affc400a4bb11ce6da936aa855a0d0fb8",
+      "archive": "vendor/sjoerdvanloon-errorlog-0.18.0.tgz",
+      "integrity": "sha512-D7g/Gzz6yLMfimPrj8SslPJkCV/clbMHj8/Dn0xAkSzXr8K3BlvryCpscu8S6DtL1EyGuPfJH6Sm0EwAWUZAQw==",
+      "copiedFrom": "npm pack of tag v0.18.0",
+      "note": "Server capture (./host) and Admin · Errors. 0.18.0: the test error says whether ErrorLog accepted it (no waitUntil, so the answer waits for it)."
     },
     {
       "name": "@sjoerdvanloon/signinkit",
