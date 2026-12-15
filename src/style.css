@@ -490,7 +490,10 @@ button.small {
 }
 
 .waterfall {
-  overflow: auto;
+  /* The canvas fills the width: a scrollbar must never change it, or the canvas resizes and the view shakes. */
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
 }
 
 .waterfall-canvas {

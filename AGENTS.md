@@ -212,7 +212,9 @@ Shared modules and practices: see [ArchitectureV1](https://github.com/sjoerdvanl
 - `src/ui/hierarchy-view.ts` — a second sigma.js view on its own graph, drawn from `layeredLayout` (diffed, so only
   what changed is touched) at most every 300 ms while the hierarchy tab is shown; labels appear once rows are 14 px
   apart; link edges are clickable.
-- `src/ui/waterfall.ts` (a canvas that paints only the rows in view) and `src/ui/timing-panel.ts` (the timing tab's
+- `src/ui/waterfall.ts` (a canvas that paints only the rows in view, sized by `src/core/canvas-fit.ts` to the box's
+  exact size rounded down: a canvas sized to the rounded `clientHeight` can overflow by half a pixel, and the scrollbar
+  that shows then makes the view shake) and `src/ui/timing-panel.ts` (the timing tab's
   tables); `main.ts` recomputes the timeline at most once a second and the impact only while the timing tab is open.
 - `src/ui/steps-view.ts` — the steps view (columns of step cards, tags for what a step needs and what waits on it), the
   step details (tiles, impact, the step in every run, slowest calls) and the instances list. `main.ts` keeps the step
