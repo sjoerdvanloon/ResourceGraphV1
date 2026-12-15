@@ -19,14 +19,18 @@ or coming down, each resource's state, retries and failures, and at the end the 
 running now above them, and the ways in. Opening a run shows its **live graph** as the main view, with Hierarchy,
 Steps, Waterfall and Timing next to it, **Handed over** (final names and external ids, or what was torn down, and the
 tests) and **Trend** (arrange time per pipeline, steps that fail now and then). "Destroy this run" sends a destroy
-request for everything an arrange run made. Simple mode hides the developer views and uses plainer sentences.
+request for everything an arrange run made. "Delete this run" (or Delete on its row in the list) removes a run from
+this browser, after asking; it deletes nothing in a test environment. Simple mode hides the developer views and uses
+plainer sentences.
 
 **Later: authoring.** Writing blueprints in the site comes later; for now the graph comes from the calling system. The
 early pages are behind "Later: authoring": **Arrangements** (the library with blocks, import and export as a
 `resourcegraph.arrange` file), **Blueprint** (the editable tree, reuse and if-exists per node, "In a test" code, Arrange
 now) and **Insights** (arrange time per pipeline and suggestions, biggest saving first, each worked out by replaying
 the newest runs with the change). A first visit gets a simulated history of ten pipelines, so there is something to
-look at.
+look at. To start with an empty list instead (only the runs you send or open), open the page once with `?noseed`
+(`http://localhost:5291/?noseed`): this browser then never gets the simulated history. Runs that are already there go
+with "Remove the simulated runs" above the list, which also keeps them from coming back.
 
 Live at **https://resourcegraph.sjoerdvanloon.nl** (also `https://resourcegraphv1.vercel.app`). Everything on it
 works without an account, and what you open or simulate stays in your browser. Only the online worker's runs need you to

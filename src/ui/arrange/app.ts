@@ -19,7 +19,7 @@ import {
 } from "../../core/arrange/contract.ts";
 import { simulateDestroy } from "../../core/arrange/destroy.ts";
 import { noteChange, usersOf } from "../../core/arrange/edit.ts";
-import { ARRANGE_PREFIX, arrangementOf, arrangeRun, latestRuns, pipelineSeries, seedHistory } from "../../core/arrange/history.ts";
+import { ARRANGE_PREFIX, arrangementOf, arrangeRun, isSimulatedHistory, latestRuns, noSeedAsked, pipelineSeries, seedHistory, shouldSeed } from "../../core/arrange/history.ts";
 import { flakySteps, suggestions, type FlakyStep, type RecordedRun, type Suggestion } from "../../core/arrange/insights.ts";
 import { actionOf, DESTROY_PREFIX, eventsFromResult } from "../../core/arrange/requests.ts";
 import { emptyEnv, SimEnvironment, simulateArrangement, type EnvState } from "../../core/arrange/simulate.ts";
@@ -96,7 +96,9 @@ export interface ArrangeState {
   flaky: FlakyStep[] | null;
 }
 
+/** When the simulated history was made, or SEED_OFF when it was turned off (`?noseed`, or removed). */
 const SEEDED_KEY = "resourcegraph.arrange.seeded";
+const SEED_OFF = "off";
 const ENV_KEY = "resourcegraph.arrange.env";
 
 export class ArrangeApp {
@@ -204,7 +206,7 @@ export class ArrangeApp {
     window.scrollTo({ top: 0 });
   }
 
-  /** Loads arrangements, blocks and runs; makes the simulated history on a first visit. */
+  /** Loads arrangements, blocks and runs; makes the simulated history on a first visit, unless the address says `?noseed`. */
   async start(): Promise<void> {
     // Read once: showing a page rewrites the address.
     const { page = "runs", run, stream } = pageFromHash() ?? {};
@@ -213,7 +215,10 @@ export class ArrangeApp {
     this.state.arrangements = arrangements;
     this.state.blocks = blocks;
     await this.reloadRuns();
-    if (!this.state.metas.some((m) => arrangementOf(m)) && !localStorage.getItem(SEEDED_KEY)) {
+    const seededBefore = localStorage.getItem(SEEDED_KEY) !== null;
+    // `?noseed` once is enough: this browser then never gets the simulated history.
+    if (!seededBefore && noSeedAsked(location.search)) localStorage.setItem(SEEDED_KEY, SEED_OFF);
+    if (shouldSeed(this.state.metas, seededBefore, location.search)) {
       this.#home.setStatus("Making a simulated history of 10 pipelines…");
       await new Promise((r) => setTimeout(r, 30));
       for (const run of seedHistory(arrangements, blocks)) await this.deps.runStore.put(makeRun(run));
@@ -594,6 +599,50 @@ export class ArrangeApp {
   closeRun(): void {
     this.open = null;
     this.show("runs");
+  }
+
+  /** "Delete this run": removes a saved run from this browser after asking, then shows the list. */
+  async deleteRun(id: string): Promise<void> {
+    const meta = this.state.metas.find((m) => m.id === id);
+    const name = meta?.name ?? id;
+    if (!window.confirm(`Delete the run "${name}" from this browser? This cannot be undone (download the result first to keep it).`)) return;
+    await this.#removeRuns([id]);
+    if (this.open === id) this.closeRun();
+    this.#home.setStatus(`Deleted "${name}".`);
+  }
+
+  /** How many saved runs are simulated pipeline runs (the simulated history and Arrange now). */
+  simulatedHistoryCount(): number {
+    return this.#simulatedHistoryIds().length;
+  }
+
+  /** The simulated pipeline runs that may be deleted now: not the one still playing (an Arrange now in progress). */
+  #simulatedHistoryIds(): string[] {
+    const now = this.deps.current();
+    const playing = now?.playing ? now.runId : undefined;
+    return this.state.metas.filter((m) => isSimulatedHistory(m) && m.id !== playing).map((m) => m.id);
+  }
+
+  /** Removes every simulated pipeline run after asking; the simulated history is not made again in this browser. */
+  async removeSimulatedHistory(): Promise<void> {
+    const ids = this.#simulatedHistoryIds();
+    if (!ids.length) return;
+    const runs = ids.length === 1 ? "1 simulated pipeline run" : `${ids.length} simulated pipeline runs`;
+    if (!window.confirm(`Delete the ${runs} from this browser? Runs you received or opened stay. This cannot be undone.`)) return;
+    await this.#removeRuns(ids);
+    localStorage.setItem(SEEDED_KEY, SEED_OFF);
+    if (this.open && ids.includes(this.open)) this.closeRun();
+    this.#home.setStatus(`Deleted ${runs}.`);
+  }
+
+  async #removeRuns(ids: readonly string[]): Promise<void> {
+    for (const id of ids) {
+      await this.deps.runStore.remove(id);
+      this.#events.delete(id);
+    }
+    await this.reloadRuns();
+    await this.deps.runsChanged();
+    void this.refreshSuggestions();
   }
 
   // ------------------------------------------------------------ saving (authoring)
