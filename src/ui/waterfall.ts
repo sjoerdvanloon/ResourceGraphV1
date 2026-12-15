@@ -33,6 +33,8 @@ export class Waterfall {
   #height = 0;
   #selected: string | null = null;
   #hover = -1;
+  /** Where the mouse last was over the canvas, so the hovered row follows a scroll or new rows without a mouse move. */
+  #pointer: { offsetY: number; clientX: number; clientY: number } | null = null;
   criticalOnly = false;
 
   constructor(container: HTMLElement, store: GraphStore, palette: Palette, options: WaterfallOptions) {
@@ -45,10 +47,21 @@ export class Waterfall {
     this.#tip.hidden = true;
     container.append(this.#canvas, this.#sizer);
     container.parentElement?.append(this.#tip);
-    container.addEventListener("scroll", () => this.draw(), { passive: true });
+    container.addEventListener(
+      "scroll",
+      () => {
+        this.draw();
+        this.#rehover();
+      },
+      { passive: true },
+    );
     new ResizeObserver(() => this.#measure()).observe(container);
-    this.#canvas.addEventListener("mousemove", (event) => this.#onHover(event));
+    this.#canvas.addEventListener("mousemove", (event) => {
+      this.#pointer = { offsetY: event.offsetY, clientX: event.clientX, clientY: event.clientY };
+      this.#onHover(this.#pointer);
+    });
     this.#canvas.addEventListener("mouseleave", () => {
+      this.#pointer = null;
       this.#hover = -1;
       this.#tip.hidden = true;
       this.draw();
@@ -114,6 +127,12 @@ export class Waterfall {
     });
     this.#height = y + 8;
     this.#measure();
+    this.#rehover();
+  }
+
+  /** The rows under the mouse changed (a scroll, new rows): hover whatever is there now. */
+  #rehover(): void {
+    if (this.#pointer) this.#onHover(this.#pointer);
   }
 
   #measure(): void {
@@ -260,7 +279,7 @@ export class Waterfall {
     }
   }
 
-  #onHover(event: MouseEvent): void {
+  #onHover(event: { offsetY: number; clientX: number; clientY: number }): void {
     const index = this.#rowAt(event.offsetY);
     if (index !== this.#hover) {
       this.#hover = index;
