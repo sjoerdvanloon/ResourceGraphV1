@@ -2,6 +2,7 @@
 // thin line), waiting for a free slot (a light bar) and running (a solid bar in the state's colour, with a tick per
 // retry). Calls on the critical path are outlined. Drawn on a canvas that only paints the rows in view, so thousands of
 // calls scroll smoothly.
+import { fitCanvas } from "../core/canvas-fit.ts";
 import type { GraphStore } from "../core/store.ts";
 import type { Task, Timeline } from "../core/timing.ts";
 import { duration, el } from "./dom.ts";
@@ -116,9 +117,16 @@ export class Waterfall {
   }
 
   #measure(): void {
-    const view = this.element.clientHeight;
+    const view = this.#box().height;
     this.#sizer.style.height = `${Math.max(0, this.#height - view)}px`;
     this.draw();
+  }
+
+  /** The canvas size: the box's exact inner size rounded down, so the canvas never overflows it (see canvas-fit.ts). */
+  #box(): { width: number; height: number } {
+    const e = this.element;
+    const rect = e.getBoundingClientRect();
+    return fitCanvas({ rectWidth: rect.width, rectHeight: rect.height, offsetWidth: e.offsetWidth, offsetHeight: e.offsetHeight, clientWidth: e.clientWidth, clientHeight: e.clientHeight });
   }
 
   #rowAt(y: number): number {
@@ -148,8 +156,7 @@ export class Waterfall {
 
   draw(): void {
     const canvas = this.#canvas;
-    const width = this.element.clientWidth;
-    const height = this.element.clientHeight;
+    const { width, height } = this.#box();
     if (!width || !height) return;
     const ratio = window.devicePixelRatio || 1;
     if (canvas.width !== Math.round(width * ratio) || canvas.height !== Math.round(height * ratio)) {
