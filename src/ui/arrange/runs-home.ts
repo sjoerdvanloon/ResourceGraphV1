@@ -154,7 +154,7 @@ export class RunsHome {
     if (simulated) {
       const remove = el("button", { class: "linklike", text: "Remove the simulated runs", attrs: { type: "button" } });
       remove.addEventListener("click", () => void this.#app.removeSimulatedHistory());
-      box.append(el("p", { class: "hint runs-simulated" }, `${simulated} of these are simulated pipeline runs, made so there is something to look at (open the page with ?noseed to start without them). `, remove));
+      box.append(el("p", { class: "hint runs-simulated" }, `${simulated === 1 ? "1 of these is a simulated pipeline run" : `${simulated} of these are simulated pipeline runs`}, made so there is something to look at (open the page with ?noseed to start without them). `, remove));
     }
     const now = this.#app.deps.current();
     const shown = this.#all ? metas : metas.slice(0, SHOWN);

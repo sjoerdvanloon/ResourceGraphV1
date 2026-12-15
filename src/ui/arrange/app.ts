@@ -613,18 +613,26 @@ export class ArrangeApp {
 
   /** How many saved runs are simulated pipeline runs (the simulated history and Arrange now). */
   simulatedHistoryCount(): number {
-    return this.state.metas.filter(isSimulatedHistory).length;
+    return this.#simulatedHistoryIds().length;
+  }
+
+  /** The simulated pipeline runs that may be deleted now: not the one still playing (an Arrange now in progress). */
+  #simulatedHistoryIds(): string[] {
+    const now = this.deps.current();
+    const playing = now?.playing ? now.runId : undefined;
+    return this.state.metas.filter((m) => isSimulatedHistory(m) && m.id !== playing).map((m) => m.id);
   }
 
   /** Removes every simulated pipeline run after asking; the simulated history is not made again in this browser. */
   async removeSimulatedHistory(): Promise<void> {
-    const ids = this.state.metas.filter(isSimulatedHistory).map((m) => m.id);
+    const ids = this.#simulatedHistoryIds();
     if (!ids.length) return;
-    if (!window.confirm(`Delete the ${ids.length} simulated pipeline runs from this browser? Runs you received or opened stay. This cannot be undone.`)) return;
+    const runs = ids.length === 1 ? "1 simulated pipeline run" : `${ids.length} simulated pipeline runs`;
+    if (!window.confirm(`Delete the ${runs} from this browser? Runs you received or opened stay. This cannot be undone.`)) return;
     await this.#removeRuns(ids);
     localStorage.setItem(SEEDED_KEY, SEED_OFF);
     if (this.open && ids.includes(this.open)) this.closeRun();
-    this.#home.setStatus(`Deleted ${ids.length} simulated runs.`);
+    this.#home.setStatus(`Deleted ${runs}.`);
   }
 
   async #removeRuns(ids: readonly string[]): Promise<void> {
