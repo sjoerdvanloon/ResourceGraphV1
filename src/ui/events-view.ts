@@ -38,7 +38,9 @@ export class EventsView {
   #selected: string | null = null;
   /** The row whose JSON is open, and its event, so another run closes it. */
   #open: { index: number; event: object } | null = null;
+  /** The row chosen last (a click or the keyboard), and its event, so another run forgets it. */
   #active = -1;
+  #activeEvent: object | null = null;
   #optionsKey = "";
   #optionsAt = 0;
   #filterTimer: ReturnType<typeof setTimeout> | undefined;
@@ -98,7 +100,7 @@ export class EventsView {
       else return;
       event.preventDefault();
       if (to === at) return;
-      this.#active = list.shownAt(to).index;
+      this.#setActive(list.shownAt(to).index);
       this.#follow = false;
       const s = this.#scroll;
       const top = ROW + to * ROW;
@@ -130,10 +132,15 @@ export class EventsView {
   #choose(index: number): void {
     const row = this.#list.rows[index];
     if (!row) return;
-    this.#active = index;
+    this.#setActive(index);
     if (row.resources.length) this.#options.onSelect(row.resources[0]);
     else this.#draw();
     if (this.#open) this.#showJson(index);
+  }
+
+  #setActive(index: number): void {
+    this.#active = index;
+    this.#activeEvent = this.#list.rows[index]?.event ?? null;
   }
 
   #toggleJson(index: number): void {
@@ -149,7 +156,7 @@ export class EventsView {
   #showJson(index: number): void {
     const row = this.#list.rows[index];
     if (!row) return;
-    this.#active = index;
+    this.#setActive(index);
     this.#open = { index, event: row.event };
     const close = el("button", { class: "small", text: "Close", attrs: { type: "button" } });
     close.addEventListener("click", () => this.#toggleJson(index));
@@ -173,7 +180,7 @@ export class EventsView {
       this.#open = null;
       this.#json.hidden = true;
     }
-    if (this.#active >= list.visible) this.#active = -1;
+    if (this.#active >= 0 && (this.#active >= list.visible || list.rows[this.#active]?.event !== this.#activeEvent)) this.#setActive(-1);
     this.#updateFilter(force);
     const shown = list.shownCount;
     this.#count.textContent =
