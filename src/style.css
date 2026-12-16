@@ -859,6 +859,176 @@ body:not(.simple) .simple-only {
   min-width: 0;
 }
 
+/* ---------------------------------------------------------------- events */
+
+.events-view {
+  display: flex;
+  flex-direction: column;
+}
+
+.events-scroll {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  font-size: 0.8rem;
+}
+
+.events-scroll:focus-visible {
+  outline: 2px solid var(--rg-selected, var(--sj-ink));
+  outline-offset: -2px;
+}
+
+/* Rows are placed by position, so only the rows in view need to be in the page. */
+.events-inner {
+  position: relative;
+  min-width: 830px;
+}
+
+.events-row {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 26px;
+  display: grid;
+  grid-template-columns: 36px 24px 62px 128px 40px minmax(64px, 1fr) 34px minmax(100px, 1.6fr) 46px minmax(84px, 1fr) 64px minmax(64px, 1fr);
+  align-items: center;
+  column-gap: 6px;
+  padding: 0 6px;
+  border-bottom: 1px solid color-mix(in srgb, var(--sj-border) 50%, transparent);
+  box-sizing: border-box;
+}
+
+.events-row > span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.events-row > span:first-child,
+.events-row > span:nth-child(3) {
+  color: var(--sj-muted);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.events-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  font-weight: 600;
+  color: var(--sj-muted);
+  background: var(--sj-surface);
+  border-bottom: 1px solid var(--sj-border);
+}
+
+.events-row.linked {
+  cursor: pointer;
+}
+
+.events-rows .events-row:hover {
+  background: color-mix(in srgb, var(--rg-selected, #fff) 6%, transparent);
+}
+
+.events-row.selected {
+  background: color-mix(in srgb, var(--rg-selected, #fff) 12%, transparent);
+}
+
+.events-row.active {
+  outline: 1px solid color-mix(in srgb, var(--rg-selected, #fff) 45%, transparent);
+  outline-offset: -1px;
+}
+
+/* The event Playback is at, or the newest one of a stream. */
+.events-row.current {
+  box-shadow: inset 3px 0 0 var(--rg-in_progress);
+  background: color-mix(in srgb, var(--rg-in_progress) 16%, transparent);
+}
+
+.events-type {
+  font-family: ui-monospace, monospace;
+  font-size: 0.75rem;
+}
+
+.events-type.tone-in_progress {
+  color: var(--rg-in_progress);
+}
+
+.events-type.tone-done {
+  color: var(--rg-done);
+}
+
+.events-type.tone-failed {
+  color: var(--rg-failed);
+}
+
+.events-type.tone-pending {
+  color: var(--rg-pending);
+}
+
+.events-type.tone-deleting,
+.events-type.tone-deleted {
+  color: var(--rg-deleting);
+}
+
+.events-json-button {
+  padding: 0 4px;
+  font: 600 0.72rem ui-monospace, monospace;
+  line-height: 18px;
+  color: var(--sj-muted);
+  background: none;
+  border: 1px solid var(--sj-border);
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.events-json-button[aria-expanded="true"],
+.events-json-button:hover {
+  color: var(--sj-ink);
+  border-color: var(--sj-ink);
+}
+
+.events-empty {
+  position: absolute;
+  top: 40px;
+  left: 12px;
+}
+
+.events-latest {
+  position: absolute;
+  right: 18px;
+  bottom: 12px;
+  z-index: 2;
+}
+
+.events-view:has(.events-json:not([hidden])) .events-latest {
+  bottom: calc(40% + 12px);
+}
+
+.events-json {
+  flex: 0 0 40%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--sj-border);
+}
+
+.events-json-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+}
+
+.events-json pre {
+  flex: 1;
+  margin: 0;
+  padding: 0 10px 10px;
+  overflow: auto;
+  font-size: 0.75rem;
+}
+
 /* ---------------------------------------------------------------- steps and instances */
 
 /* Views that are a page of their own rather than a canvas: they grow with their content. */

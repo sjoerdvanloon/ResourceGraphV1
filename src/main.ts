@@ -21,6 +21,7 @@ import { makeRun, MemoryRunStore, parseRunFile, type RunMeta, type RunStore, typ
 import { buildStepModel, stepImpacts, stepName, stepTotals, worthiest, type GroupBy, type StepImpact, type StepModel, type StepTotals } from "./core/steps.ts";
 import { renderBoard, renderDetails as renderStepDetails, renderInstances, resolveSelected, signed, type HistoryRow, type Metric } from "./ui/steps-view.ts";
 import { Waterfall } from "./ui/waterfall.ts";
+import { EventsView } from "./ui/events-view.ts";
 import { buildTimeline, criticalPath, impact, kindStats, type PathStep, type Timeline } from "./core/timing.ts";
 import { LiveConnection } from "./ui/live.ts";
 import { Session as Account, showAccount } from "./ui/session.ts";
@@ -73,7 +74,7 @@ const hierarchy = new HierarchyView(hierarchyBox, store, readPalette(), { onSele
 
 // ---------------------------------------------------------------- views
 
-type ViewName = "steps" | "instances" | "hierarchy" | "large" | "waterfall" | "timing" | "runs" | "handed" | "trend";
+type ViewName = "steps" | "instances" | "hierarchy" | "large" | "waterfall" | "events" | "timing" | "runs" | "handed" | "trend";
 let activeView: ViewName = "large";
 const viewTabs = byId<SjTabs>("view-tabs");
 viewTabs.label = "View";
@@ -84,6 +85,7 @@ const VIEW_ITEMS: { value: ViewName; label: string; dev?: boolean }[] = [
   { value: "hierarchy", label: "Hierarchy" },
   { value: "steps", label: "Steps" },
   { value: "waterfall", label: "Waterfall" },
+  { value: "events", label: "Events" },
   { value: "timing", label: "Timing", dev: true },
   { value: "handed", label: "Handed over" },
   { value: "trend", label: "Trend" },
@@ -97,7 +99,7 @@ viewTabs.addEventListener("tab-change", (event) => showView(event.detail.value a
 /** Views that are a page of their own: the step details (or the runs) take the place of the node details. */
 const WIDE_VIEWS: readonly ViewName[] = ["steps", "runs", "handed", "trend"];
 /** Views that are not a picture of the graph: no "No resources yet". */
-const PAGE_VIEWS: readonly ViewName[] = ["steps", "instances", "runs", "handed", "trend"];
+const PAGE_VIEWS: readonly ViewName[] = ["steps", "instances", "events", "runs", "handed", "trend"];
 
 function showView(name: ViewName): void {
   activeView = name;
@@ -107,6 +109,8 @@ function showView(name: ViewName): void {
   graphBox.hidden = name !== "large";
   hierarchyBox.hidden = name !== "hierarchy";
   waterfallBox.hidden = name !== "waterfall";
+  eventsBox.hidden = name !== "events";
+  byId("events-tools").hidden = name !== "events";
   byId("steps").hidden = name !== "steps";
   byId("instances").hidden = name !== "instances";
   byId("timing").hidden = name !== "timing";
@@ -132,12 +136,17 @@ function showView(name: ViewName): void {
     updateCollapse();
   } else if (name === "large") view.refresh();
   else if (name === "runs") void runsPanel.refresh();
+  else if (name === "events") eventsView.update(true);
   else if (name !== "handed" && name !== "trend") updateTiming(true);
   if (name === "steps" || name === "instances") {
     stepsRenderKey = "";
     updateSteps(true);
   }
 }
+
+// Every event of the run in order: fills in live and stops at Playback's position (store.log is both).
+const eventsBox = byId("events");
+const eventsView = new EventsView(eventsBox, { filter: byId<SjToggleGroup>("events-filter"), count: byId("events-count") }, store, { onSelect: (id) => select(id) });
 
 // ---------------------------------------------------------------- timing
 
@@ -875,6 +884,7 @@ function frame(now: number): void {
         changes.changedNodes.includes(selected) || changes.addedEdges.some((e) => e.from === selected || e.to === selected);
   }
   if (activeView === "hierarchy" && hierarchy.update()) updateCollapse();
+  if (activeView === "events") eventsView.update();
   if (now - lastUi > 250 && (uiDirty || simRunning || replayPlaying)) {
     lastUi = now;
     uiDirty = false;
@@ -993,6 +1003,7 @@ function select(id: string | null): void {
   view.select(id);
   hierarchy.select(id);
   waterfall.select(id);
+  eventsView.select(id);
   showDetails();
 }
 

@@ -26,7 +26,7 @@ untouched. The site is public and static; only the online worker's runs need a s
   with Delete (`ArrangeApp.deleteRun`: asks, removes it from the RunStore, `runsChanged`).
 - One run (`#run-view`): the head (`run-page.ts` in `#run-head`: back, name, action and status badges, live progress,
   Destroy this run / Destroyed by a later run, Download the result, Delete this run), then main.ts's run tools with the **live graph
-  first** (views Graph, Hierarchy, Steps, Waterfall, Timing (dev), Handed over (`run-page.ts` in `#handed-view`), Trend
+  first** (views Graph, Hierarchy, Steps, Waterfall, Events (`events-view.ts`, pure part `src/core/event-list.ts`), Timing (dev), Handed over (`run-page.ts` in `#handed-view`), Trend
   (`InsightsPage.renderTrend` in `#trend-view`), Instances and Saved runs (dev)). The run bar shows only in the step
   views. The side panel: Playback, Live, Script (dev: the generic scenario simulator).
 - Receiving (`ArrangeApp.receive`): an arrange request is planned (`planRequest`) and simulated; a destroy request is

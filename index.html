@@ -154,6 +154,10 @@
             <li><span class="bar critical"></span>Critical path</li>
           </ul>
         </div>
+        <div id="events-tools" class="view-tools events-tools" hidden>
+          <sj-toggle-group id="events-filter" shape="pill"></sj-toggle-group>
+          <span id="events-count" class="hint" role="status"></span>
+        </div>
         <div class="graph-wrap">
           <section id="steps" class="graph flow steps-view" aria-label="Steps" hidden>
             <div class="steps-layout">
@@ -170,6 +174,7 @@
           <div id="graph" class="graph" role="img" aria-label="Graph of resources; choose a node for its details"></div>
           <div id="hierarchy" class="graph" role="img" aria-label="Resources in layers by kind; choose a node or a link for its details" hidden></div>
           <div id="waterfall" class="graph waterfall" role="img" aria-label="Every call on a time axis, grouped by kind; choose a row for its details" hidden></div>
+          <section id="events" class="graph events-view" aria-label="Every event of the run in order; choose a row for its resource" hidden></section>
           <section id="timing" class="graph timing" aria-label="Timing per kind and where speeding up helps most" hidden>
             <sj-stats id="timing-stats" label="Run timing">
               <sj-stat id="timing-makespan" label="Makespan" value="–" note="first ask to last finish"></sj-stat>

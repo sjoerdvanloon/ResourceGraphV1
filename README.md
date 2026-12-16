@@ -17,7 +17,7 @@ or coming down, each resource's state, retries and failures, and at the end the 
 
 **Runs** is the home page: the requests received (action, source, status, started, duration, resources), the one
 running now above them, and the ways in. Opening a run shows its **live graph** as the main view, with Hierarchy,
-Steps, Waterfall and Timing next to it, **Handed over** (final names and external ids, or what was torn down, and the
+Steps, Waterfall, Events and Timing next to it, **Handed over** (final names and external ids, or what was torn down, and the
 tests) and **Trend** (arrange time per pipeline, steps that fail now and then). "Destroy this run" sends a destroy
 request for everything an arrange run made. "Delete this run" (or Delete on its row in the list) removes a run from
 this browser, after asking; it deletes nothing in a test environment. Simple mode hides the developer views and uses
@@ -125,6 +125,12 @@ most worth speeding up. On opening the page the newest saved run is shown.
 - **Timing**: the makespan, the concurrency, and per kind the number of calls, total, mean and p95 duration, the mean
   wait for dependencies and for a slot, and the time on the critical path. Above it, **where speeding up helps most**
   (below).
+- **Events**: every event of the run in order, as a table: the time since the start, the type and the main fields (call,
+  resource, step, label, action, parent or via, state, error). It fills in while a stream is connected and keeps the
+  newest row in view until you scroll up ("Back to the latest event" returns). With Playback it shows the events up to
+  the slider and marks the current one. Filter by type with the chips; choose a row for its resource in the details
+  (arrows and Enter work too); `{}` shows the event's JSON as the page holds it (checked, unknown fields left out). Only
+  the rows in view are drawn, so tens of thousands of events scroll smoothly.
 
 **Simple mode** (the switch at the top, remembered in this browser) is for people who are not developers: the same
 data with less of it. Plain words instead of p95, makespan and critical path; one number per step (how long it was
