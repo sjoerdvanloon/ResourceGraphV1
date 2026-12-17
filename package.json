@@ -31,9 +31,9 @@
   "dependencies": {
     "@sjoerdvanloon/adminkit": "file:vendor/sjoerdvanloon-adminkit-0.1.2.tgz",
     "@sjoerdvanloon/appkeys": "file:vendor/sjoerdvanloon-appkeys-0.5.0.tgz",
-    "@sjoerdvanloon/blueprintkit": "file:vendor/sjoerdvanloon-blueprintkit-0.5.0.tgz",
+    "@sjoerdvanloon/blueprintkit": "file:vendor/sjoerdvanloon-blueprintkit-0.6.0.tgz",
     "@sjoerdvanloon/errorlog": "file:vendor/sjoerdvanloon-errorlog-0.18.0.tgz",
-    "@sjoerdvanloon/healthkit": "file:vendor/sjoerdvanloon-healthkit-0.6.0.tgz",
+    "@sjoerdvanloon/healthkit": "file:vendor/sjoerdvanloon-healthkit-0.7.0.tgz",
     "@sjoerdvanloon/signinkit": "file:vendor/sjoerdvanloon-signinkit-0.14.0.tgz",
     "@sjoerdvanloon/ui": "file:vendor/sjoerdvanloon-ui-0.20.1.tgz",
     "feedback-kit": "file:vendor/feedback-kit-0.18.0.tgz",

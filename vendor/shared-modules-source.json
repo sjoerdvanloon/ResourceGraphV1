@@ -23,12 +23,12 @@
     {
       "name": "@sjoerdvanloon/blueprintkit",
       "repository": "https://github.com/sjoerdvanloon/BlueprintKitV1",
-      "version": "0.5.0",
-      "commit": "24f40cbb88ee3b5645dc24467306e04fd1d5f29e",
-      "archive": "vendor/sjoerdvanloon-blueprintkit-0.5.0.tgz",
-      "integrity": "sha512-/V40okpzIHRyJSYa5cWKBO/jh1lWF1j4scPF0S54GZyvH2jpoOdgW8epcTjRoYqUCnSazG6zvJq5pC63AouieA==",
+      "version": "0.6.0",
+      "commit": "537cedfcf4c3c8751ced8ef29137ffafc8e29967",
+      "archive": "vendor/sjoerdvanloon-blueprintkit-0.6.0.tgz",
+      "integrity": "sha512-+8UoyDd9xrOFpOvW2gJPscM/HQeFnuyOqRxGz1LT3Ja7snN7oE674Sn8cAwswLsM20FMpHpP0TOaYJvnYiBMbg==",
       "copiedFrom": "sjoerdvanloon/FilmAgendaV1",
-      "note": "Admin · System (systemAdminSection) and the committed blueprint.json."
+      "note": "The archive FilmAgenda pins, of the tag v0.6.0. A degraded card names the failing check, a button to it on the system page."
     },
     {
       "name": "@sjoerdvanloon/errorlog",
@@ -62,11 +62,11 @@
     {
       "name": "@sjoerdvanloon/healthkit",
       "repository": "https://github.com/sjoerdvanloon/HealthKitV1",
-      "version": "0.6.0",
-      "commit": "b621a0d133cdd865b7c6c4e0f374cc41a07e10a2",
-      "archive": "vendor/sjoerdvanloon-healthkit-0.6.0.tgz",
-      "integrity": "sha512-+D9EUG8y57Z+cSPK9hWQKcLoQ3WAqsTsqPNFiTcN+eDKLfYqomxwksoXCt3TMUwnFvcKXmcBhc65sZJjzKxI+g==",
-      "note": "The archive Spellenkast and FilmAgenda pin, of the tag v0.6.0."
+      "version": "0.7.0",
+      "commit": "246da3fb8ab1818c7f25a830e2fa713d59538603",
+      "archive": "vendor/sjoerdvanloon-healthkit-0.7.0.tgz",
+      "integrity": "sha512-AsBFeFwNDVBUclWrc2PLapn3dcCvaXKkhj7voQdxG6s0yHpYLO0ZgNcjRYlZBq4JtzbK8ctz11CM3lwK0ThGPA==",
+      "note": "The archive FilmAgenda pins, of the tag v0.7.0. <health-dashboard>: buttons to the checks that need attention, also from #health-<check id>."
     },
     {
       "name": "feedback-kit",

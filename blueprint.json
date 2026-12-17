@@ -1019,7 +1019,7 @@
               "state": "done",
               "evidence": {
                 "kind": "module",
-                "ref": "@sjoerdvanloon/healthkit@0.6.0"
+                "ref": "@sjoerdvanloon/healthkit@0.7.0"
               }
             },
             {
