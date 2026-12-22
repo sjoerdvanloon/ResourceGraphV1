@@ -52,11 +52,11 @@
     {
       "name": "@sjoerdvanloon/ui",
       "repository": "https://github.com/sjoerdvanloon/SjoerdUiV1",
-      "version": "0.25.1",
-      "commit": "9a93bc72dd3ab7d42a929010576ef5a4059e7196",
-      "archive": "vendor/sjoerdvanloon-ui-0.25.1.tgz",
-      "integrity": "sha512-XeKQcfkGbdK0pNuKUqsNbTYKQzQVHHkSWkIyhy/8i5Wi3zV81Jzjj3SHI98B4jb/B7DS5aMfsDzcZTLLz/v5GQ==",
-      "note": "The canonical archive: packed once with npm pack from a clean clone (core.autocrlf=false) of the tag v0.25.1; every app that pins this version has the same bytes."
+      "version": "0.26.0",
+      "commit": "67de934989ff37813699c37f6af0558ad90cd76b",
+      "archive": "vendor/sjoerdvanloon-ui-0.26.0.tgz",
+      "integrity": "sha512-KBL1izC8C0p8wlIVx3Qlmqq6scsUAJLTN4V9y+smIc73I91qx037cCGsG+ZjoP7xVgs7aJPS2OJPHRyts+bGjw==",
+      "note": "The canonical archive: packed once with npm pack from a clean clone (core.autocrlf=false) of the tag v0.26.0; every app that pins this version has the same bytes."
     },
     {
       "name": "@sjoerdvanloon/healthkit",
