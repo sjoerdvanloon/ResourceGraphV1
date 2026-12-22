@@ -378,7 +378,7 @@
       "importance": "core",
       "module": {
         "name": "@sjoerdvanloon/signinkit",
-        "version": "0.14.0"
+        "version": "0.17.0"
       },
       "modes": [
         {
@@ -396,7 +396,7 @@
               "detail": "In SignInKit since 0.1.0",
               "evidence": {
                 "kind": "module",
-                "ref": "@sjoerdvanloon/signinkit@0.14.0"
+                "ref": "@sjoerdvanloon/signinkit@0.17.0"
               }
             },
             {
@@ -439,7 +439,7 @@
               "detail": "In SignInKit since 0.10.0",
               "evidence": {
                 "kind": "module",
-                "ref": "@sjoerdvanloon/signinkit@0.14.0"
+                "ref": "@sjoerdvanloon/signinkit@0.17.0"
               }
             },
             {
@@ -503,7 +503,7 @@
               "detail": "In SignInKit since 0.2.0",
               "evidence": {
                 "kind": "module",
-                "ref": "@sjoerdvanloon/signinkit@0.14.0"
+                "ref": "@sjoerdvanloon/signinkit@0.17.0"
               }
             },
             {
@@ -547,7 +547,7 @@
               "detail": "In SignInKit since 0.1.0",
               "evidence": {
                 "kind": "module",
-                "ref": "@sjoerdvanloon/signinkit@0.14.0"
+                "ref": "@sjoerdvanloon/signinkit@0.17.0"
               }
             },
             {
