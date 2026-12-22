@@ -74,6 +74,8 @@ untouched. The site is public and static; only the online worker's runs need a s
 - Rules that must keep holding, each with a test in `WorkerTests.cs`: a password reaches only the caller with the claim,
   once, and never an event, a log, a plain GET or the site; only `ArrangeRetryException` is retried; nothing is made
   before the whole request is checked; without keys only this computer may call, by address and by host name.
+- `src/core/arrange/openapi.ts` is the contract of the worker's API, on the site as `/schemas/arrange-openapi.v3.json`. A change to
+  an endpoint or an answer in `Arranging.cs` goes in there too, then `npm run schemas` and `npm run blueprint:export`.
 - `ArrangeKeys.cs` checks keys in AppKeys' format (`RequireKeys`): a new endpoint under `/api/arrange` needs a key by
   itself, and asks for a right with `Missing(…)` when it changes something. Never log a key or put one in an address.
 - And in `PostgresTests.cs`: a resource is on record before its arranger is called; when that save fails it is not
@@ -158,7 +160,7 @@ developer sign-in never counts on a hosting platform; `/api/health` asks no data
 | `npm run recorder` | Builds `public/recorder.mjs`, `arrange.mjs`, `arrange-contract.mjs` and `arrange-blueprint.mjs` (`MODULES` in `scripts/build-recorder.mjs`); `tests/recorder.test.ts` and `tests/arrange-runner.test.ts` fail when they are out of date |
 | `npm run errorlog:policy` | Prints what ErrorLog may expect from this release: routes, codes and the release name |
 | `npm run blueprint:export` | Writes `blueprint.json`, what the site is built from, and `interfaces.json`, the routes of the site and the worker; `tests/admin.test.ts` fails when one is out of date |
-| `npm run schemas` | Writes the v2 schemas in `public/schemas/` from `contract.ts` and the v3 ones from `typed.ts` (the v1 files stay as published); `tests/arrange-contract.test.ts` fails when they are out of date |
+| `npm run schemas` | Writes the v2 schemas in `public/schemas/` from `contract.ts` and the v3 ones from `typed.ts`, and the worker's OpenAPI contract from `openapi.ts` (the v1 files stay as published); `tests/arrange-contract.test.ts` fails when they are out of date |
 
 GitHub Actions is off for the owner's repos: `npm run check` is the gate. `.github/workflows/secrets.yml` (gitleaks)
 and `.github/dependabot.yml` are there for when Actions is back on.

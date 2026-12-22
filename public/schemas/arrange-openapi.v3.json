@@ -1,0 +1,941 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Resource Graph: arranging and destroying test data",
+    "version": "3.0.0",
+    "description": "Send a graph of resources to make (or to take down again), follow it live, and collect the result with its passwords once. The version is that of the request and the result. C# callers use the client in ResourceGraph.Arranging (dotnet/README.md) instead of calling this themselves."
+  },
+  "servers": [
+    {
+      "url": "https://arrange.sjoerdvanloon.nl",
+      "description": "The online worker. It sleeps after 15 quiet minutes and needs about a minute to wake."
+    },
+    {
+      "url": "http://localhost:5310",
+      "description": "A worker on this computer (npm run worker)"
+    }
+  ],
+  "security": [
+    {
+      "key": []
+    }
+  ],
+  "tags": [
+    {
+      "name": "Runs",
+      "description": "Arrange, destroy, follow and collect"
+    }
+  ],
+  "paths": {
+    "/api/arrange": {
+      "post": {
+        "tags": [
+          "Runs"
+        ],
+        "operationId": "startRun",
+        "summary": "Arrange a graph, or destroy one",
+        "description": "Checked completely before anything is made. Needs the right arrange:run, or arrange:destroy for the action destroy.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Request"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "The run is queued.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Accepted"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is not right; every reason is in the list.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The worker asks for a key, and there is none, or it is wrong, expired or revoked.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The key does not have the right this needs (then the reason is in errors), or the worker has no keys and only answers its own computer (then without a body)."
+          },
+          "409": {
+            "description": "This requestId was already received, or the run to destroy is not finished yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Not sent as application/json. No body."
+          },
+          "503": {
+            "description": "The worker cannot reach its database. Nothing was done.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "Runs"
+        ],
+        "operationId": "listRuns",
+        "summary": "The newest runs",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The runs, newest first.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "runs"
+                  ],
+                  "properties": {
+                    "runs": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/RunSummary"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The worker asks for a key, and there is none, or it is wrong, expired or revoked.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The key does not have the right this needs (then the reason is in errors), or the worker has no keys and only answers its own computer (then without a body)."
+          },
+          "503": {
+            "description": "The worker cannot reach its database. Nothing was done.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/arrange/{id}": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          },
+          "description": "The run's id: runId in the answer to the request."
+        }
+      ],
+      "get": {
+        "tags": [
+          "Runs"
+        ],
+        "operationId": "getRun",
+        "summary": "The result so far, without passwords",
+        "parameters": [
+          {
+            "name": "wait",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 30
+            },
+            "description": "Wait up to this many seconds for the run to end."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The result as it is now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Result"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The worker asks for a key, and there is none, or it is wrong, expired or revoked.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The key does not have the right this needs (then the reason is in errors), or the worker has no keys and only answers its own computer (then without a body)."
+          },
+          "404": {
+            "description": "There is no such run. No body."
+          },
+          "503": {
+            "description": "The worker cannot reach its database. Nothing was done.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Runs"
+        ],
+        "operationId": "destroyRun",
+        "summary": "Destroy what this run made",
+        "description": "Starts a new run that does it. Needs the right arrange:destroy.",
+        "responses": {
+          "202": {
+            "description": "The run is queued.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Accepted"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "This run made nothing that can be destroyed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The worker asks for a key, and there is none, or it is wrong, expired or revoked.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The key does not have the right this needs (then the reason is in errors), or the worker has no keys and only answers its own computer (then without a body)."
+          },
+          "404": {
+            "description": "There is no such run. No body."
+          },
+          "409": {
+            "description": "The run is not finished yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The worker cannot reach its database. Nothing was done.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/arrange/{id}/claim": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          },
+          "description": "The run's id: runId in the answer to the request."
+        }
+      ],
+      "post": {
+        "tags": [
+          "Runs"
+        ],
+        "operationId": "claimResult",
+        "summary": "Collect the finished result with its passwords, once",
+        "parameters": [
+          {
+            "name": "X-Arrange-Claim",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "claim in the answer to the request."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The result, with the values named in secrets.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Result"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The worker asks for a key, and there is none, or it is wrong, expired or revoked.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The key does not have the right this needs (then the reason is in errors), or the worker has no keys and only answers its own computer (then without a body)."
+          },
+          "404": {
+            "description": "There is no such run. No body."
+          },
+          "409": {
+            "description": "Not finished yet, already collected, a wrong claim, or the worker started again since (passwords are never saved).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The worker cannot reach its database. Nothing was done.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/arrange/{id}/events": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          },
+          "description": "The run's id: runId in the answer to the request."
+        }
+      ],
+      "get": {
+        "tags": [
+          "Runs"
+        ],
+        "operationId": "followRun",
+        "summary": "The events of a run as they happen",
+        "description": "Server-sent events, from the start of the run. Each message has an id and, as data, a JSON list of events (README, \"Events\"); a message with the event name \"end\" is the last one. A stream that closes without it goes on after a new call with Last-Event-ID.",
+        "parameters": [
+          {
+            "name": "Last-Event-ID",
+            "in": "header",
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "description": "Only what came after the message with this id."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The stream.",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The worker asks for a key, and there is none, or it is wrong, expired or revoked.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The key does not have the right this needs (then the reason is in errors), or the worker has no keys and only answers its own computer (then without a body)."
+          },
+          "404": {
+            "description": "There is no such run. No body."
+          },
+          "503": {
+            "description": "The worker cannot reach its database. Nothing was done.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "key": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "rgk_…",
+        "description": "Made on the site's admin page. Every key may read; arrange:run and arrange:destroy are separate rights. A worker without keys only answers its own computer."
+      }
+    },
+    "schemas": {
+      "Request": {
+        "title": "Resource Graph arrange or destroy request, version 3: a typed graph",
+        "type": "object",
+        "required": [
+          "format",
+          "version",
+          "action",
+          "requestId",
+          "scope",
+          "environment"
+        ],
+        "additionalProperties": false,
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "action": {
+                  "const": "arrange"
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "graph"
+              ]
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "action": {
+                  "const": "destroy"
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "target"
+              ]
+            }
+          }
+        ],
+        "properties": {
+          "format": {
+            "const": "resourcegraph.arrange-request"
+          },
+          "version": {
+            "const": 3
+          },
+          "action": {
+            "enum": [
+              "arrange",
+              "destroy"
+            ]
+          },
+          "requestId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "scope": {
+            "type": "object",
+            "required": [
+              "pipeline"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "pipeline": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$"
+              },
+              "suite": {
+                "type": "string",
+                "maxLength": 100
+              },
+              "test": {
+                "type": "string",
+                "maxLength": 200
+              }
+            }
+          },
+          "environment": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$"
+          },
+          "options": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "concurrency": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 64
+              },
+              "retries": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 10
+              }
+            }
+          },
+          "graph": {
+            "type": "object",
+            "required": [
+              "resources"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "resources": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 10000,
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "key",
+                    "kind",
+                    "spec"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "key": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$"
+                    },
+                    "kind": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$"
+                    },
+                    "needs": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$"
+                      },
+                      "uniqueItems": true,
+                      "description": "Keys of the resources that must exist first"
+                    },
+                    "spec": {
+                      "type": "object",
+                      "description": "The caller's class as JSON. A link to another resource is { \"$ref\": \"<key>\" }"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "target": {
+            "oneOf": [
+              {
+                "type": "object",
+                "required": [
+                  "runId"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "runId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "resources"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "resources": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 10000,
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "key",
+                        "kind",
+                        "set"
+                      ],
+                      "additionalProperties": false,
+                      "properties": {
+                        "key": {
+                          "type": "string",
+                          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$"
+                        },
+                        "kind": {
+                          "type": "string",
+                          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$"
+                        },
+                        "needs": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$"
+                          },
+                          "uniqueItems": true,
+                          "description": "Keys of the resources that must exist first"
+                        },
+                        "set": {
+                          "type": "object"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "externalId": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        }
+      },
+      "Result": {
+        "title": "Resource Graph arrange or destroy result, version 3: the values the worker set",
+        "type": "object",
+        "required": [
+          "format",
+          "version",
+          "action",
+          "requestId",
+          "runId",
+          "status",
+          "resources"
+        ],
+        "properties": {
+          "format": {
+            "const": "resourcegraph.arrange-result"
+          },
+          "version": {
+            "const": 3
+          },
+          "action": {
+            "enum": [
+              "arrange",
+              "destroy"
+            ]
+          },
+          "requestId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$"
+          },
+          "runId": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "queued",
+              "running",
+              "ready",
+              "failed",
+              "destroyed"
+            ]
+          },
+          "startedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "endedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "resources": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "key",
+                "kind",
+                "status"
+              ],
+              "properties": {
+                "key": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$"
+                },
+                "kind": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$"
+                },
+                "status": {
+                  "enum": [
+                    "created",
+                    "deleted",
+                    "failed",
+                    "skipped"
+                  ],
+                  "description": "skipped: something it needs failed, so it was never tried"
+                },
+                "needs": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$"
+                  },
+                  "uniqueItems": true,
+                  "description": "Keys of the resources that must exist first"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "externalId": {
+                  "type": "string"
+                },
+                "set": {
+                  "type": "object",
+                  "description": "Only the values the worker set; the caller merges them with what it sent"
+                },
+                "secrets": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "Names in `set` that are secret: handed over once, never in an event"
+                },
+                "error": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "events": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "event"
+              ]
+            }
+          }
+        }
+      },
+      "Accepted": {
+        "type": "object",
+        "required": [
+          "runId",
+          "status",
+          "claim",
+          "events",
+          "watch"
+        ],
+        "properties": {
+          "runId": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "queued",
+              "running",
+              "ready",
+              "failed",
+              "destroyed"
+            ]
+          },
+          "claim": {
+            "type": "string",
+            "description": "Collects the result with its passwords, once. Only in this answer."
+          },
+          "events": {
+            "type": "string",
+            "format": "uri",
+            "description": "The run's event stream."
+          },
+          "watch": {
+            "type": "string",
+            "format": "uri",
+            "description": "The page on the Resource Graph site that shows it live."
+          }
+        }
+      },
+      "RunSummary": {
+        "type": "object",
+        "description": "One line in the list. A field without a value is left out.",
+        "required": [
+          "runId",
+          "requestId",
+          "action",
+          "status",
+          "environment",
+          "createdAt",
+          "resources",
+          "failed"
+        ],
+        "properties": {
+          "runId": {
+            "type": "string"
+          },
+          "requestId": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "action": {
+            "enum": [
+              "arrange",
+              "destroy"
+            ]
+          },
+          "status": {
+            "enum": [
+              "queued",
+              "running",
+              "ready",
+              "failed",
+              "destroyed"
+            ],
+            "description": "How the run itself ended; a later destroy does not change it."
+          },
+          "environment": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "startedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "endedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "resources": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "failed": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "stillThere": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "For an arrange run: what it made and no later run deleted."
+          },
+          "destroyedBy": {
+            "type": "string",
+            "description": "The newest run that deleted something this run made."
+          }
+        }
+      },
+      "Problem": {
+        "type": "object",
+        "required": [
+          "errors"
+        ],
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Sentences that say what is wrong."
+          }
+        }
+      }
+    }
+  }
+}
