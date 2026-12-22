@@ -139,7 +139,7 @@ The keys the browser gets for itself ("Viewing on the site") are left out of the
 
 - A new route goes in `ROUTES` in `server/modules.ts`. Register ErrorLog's policy again after the deploy
   (`npm run errorlog:policy` prints it), also after a new version in `package.json`: the release name has it.
-- After a change to what the site is built from: `npm run blueprint:export`, and commit `blueprint.json`.
+- After a change to what the site is built from, or to a route of the site or the worker: `npm run blueprint:export`, and commit `blueprint.json` and `interfaces.json`.
 
 Rules, with tests in `tests/server.test.ts` and `tests/admin.test.ts`: no key without a sign-in or for another site; the key only reads; the
 developer sign-in never counts on a hosting platform; `/api/health` asks no database, so that can sleep.
@@ -157,7 +157,7 @@ developer sign-in never counts on a hosting platform; `/api/health` asks no data
 | `npm run sample` | Rewrites `public/examples/sample.ndjson`; `tests/sample.test.ts` fails when it is out of date |
 | `npm run recorder` | Builds `public/recorder.mjs`, `arrange.mjs`, `arrange-contract.mjs` and `arrange-blueprint.mjs` (`MODULES` in `scripts/build-recorder.mjs`); `tests/recorder.test.ts` and `tests/arrange-runner.test.ts` fail when they are out of date |
 | `npm run errorlog:policy` | Prints what ErrorLog may expect from this release: routes, codes and the release name |
-| `npm run blueprint:export` | Writes `blueprint.json`, what the site is built from; `tests/admin.test.ts` fails when it is out of date |
+| `npm run blueprint:export` | Writes `blueprint.json`, what the site is built from, and `interfaces.json`, the routes of the site and the worker; `tests/admin.test.ts` fails when one is out of date |
 | `npm run schemas` | Writes the v2 schemas in `public/schemas/` from `contract.ts` and the v3 ones from `typed.ts` (the v1 files stay as published); `tests/arrange-contract.test.ts` fails when they are out of date |
 
 GitHub Actions is off for the owner's repos: `npm run check` is the gate. `.github/workflows/secrets.yml` (gitleaks)

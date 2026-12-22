@@ -23,12 +23,11 @@
     {
       "name": "@sjoerdvanloon/blueprintkit",
       "repository": "https://github.com/sjoerdvanloon/BlueprintKitV1",
-      "version": "0.6.0",
-      "commit": "537cedfcf4c3c8751ced8ef29137ffafc8e29967",
-      "archive": "vendor/sjoerdvanloon-blueprintkit-0.6.0.tgz",
-      "integrity": "sha512-+8UoyDd9xrOFpOvW2gJPscM/HQeFnuyOqRxGz1LT3Ja7snN7oE674Sn8cAwswLsM20FMpHpP0TOaYJvnYiBMbg==",
-      "copiedFrom": "sjoerdvanloon/FilmAgendaV1",
-      "note": "The archive FilmAgenda pins, of the tag v0.6.0. A degraded card names the failing check, a button to it on the system page."
+      "version": "0.8.0",
+      "commit": "9273a84c39bcac881309a83b648b73120e1e7485",
+      "archive": "vendor/sjoerdvanloon-blueprintkit-0.8.0.tgz",
+      "integrity": "sha512-eBrHPVY+E5JG5X953E9fmLYTsfB/K1yCbvQ3idQGMQw+2FfM4OH2OIJaaZ1F3jKfbI6HVgqizpMcgV22OgNnyA==",
+      "note": "Packed with npm pack from a clean clone (core.autocrlf=false) of the tag v0.8.0. The ./interfaces export: interfaces.json."
     },
     {
       "name": "@sjoerdvanloon/errorlog",
