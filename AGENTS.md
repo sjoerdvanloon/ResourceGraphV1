@@ -365,7 +365,7 @@ The plan as first written:
 - A change to the event format updates `src/core/events.ts`, the README's table and `public/console-examples.html`
   together. A breaking change is a new version: `parseEvent` keeps reading versions 1 and 2.
 - Text from logs and streams is untrusted: only `textContent`, never `innerHTML`.
-- Controls are SjoerdUi elements (`@sjoerdvanloon/ui` 0.20.1, vendored in `vendor/` with its receipt and the
+- Controls are SjoerdUi elements (`@sjoerdvanloon/ui` 0.25.1, vendored in `vendor/` with its receipt and the
   distribution test `tests/vendor.test.ts`); plain buttons and fields use SjoerdUi's `--sj-*` tokens. To upgrade, copy
   the canonical archive another app pins for a tagged version, never an untagged one.
 - Settings: `settings.json` says what each is for; `hosted: required` ones must be on Vercel (production), or its build stops. A new one goes into `settings.json` and `.env.example` in the same change; online values live in

@@ -43,21 +43,21 @@
     {
       "name": "@sjoerdvanloon/signinkit",
       "repository": "https://github.com/sjoerdvanloon/SignInKitV1",
-      "version": "0.14.0",
-      "commit": "7bc28e6d8f2e13d24c205b8685df1f8637ec6802",
-      "archive": "vendor/sjoerdvanloon-signinkit-0.14.0.tgz",
-      "integrity": "sha512-aXNyJg0R0sLRMmu+u93gFwLrW+2hudWTSWg9pr0efwD+LauWABnFDHXvFosyNA6uDNLEJEkgMzSbG8r+QO9QOg==",
-      "copiedFrom": "sjoerdvanloon/LibraryTrackerV1",
-      "note": "The central sign-in, and the developer sign-in locally."
+      "version": "0.17.0",
+      "commit": "bfcdbfc5125554998417af1454cedb9b4cf4e1b5",
+      "archive": "vendor/sjoerdvanloon-signinkit-0.17.0.tgz",
+      "integrity": "sha512-QFm95V3RxNiJTULO1IS+39GTAs/D/yab6ZFzP4MzdFnfSkMW9T+216tTYHNo8qrMYgxRCG9LYEBAToHBrQJdwA==",
+      "copiedFrom": "sjoerdvanloon/ArtAtlasV1",
+      "note": "The canonical archive: packed once with npm pack from a clean clone (core.autocrlf=false) of the tag v0.17.0; every app that pins this version has the same bytes."
     },
     {
       "name": "@sjoerdvanloon/ui",
       "repository": "https://github.com/sjoerdvanloon/SjoerdUiV1",
-      "version": "0.20.1",
-      "commit": "a8cfcccbaf53b2e8624696ee46a05f249d42c6d3",
-      "archive": "vendor/sjoerdvanloon-ui-0.20.1.tgz",
-      "integrity": "sha512-yrDhpcS3JMLAmyYLHou+3pMeZwM7WYzYH3OSst76zjtrhSYpXQAnGn/U6vzEyRY/Jv0Hj9dXlBnRrMMwmNWJ+w==",
-      "note": "The canonical archive: packed once with npm pack from a clean clone (core.autocrlf=false) of the tag v0.20.1, copied from VoxelSiegeV1."
+      "version": "0.25.1",
+      "commit": "9a93bc72dd3ab7d42a929010576ef5a4059e7196",
+      "archive": "vendor/sjoerdvanloon-ui-0.25.1.tgz",
+      "integrity": "sha512-XeKQcfkGbdK0pNuKUqsNbTYKQzQVHHkSWkIyhy/8i5Wi3zV81Jzjj3SHI98B4jb/B7DS5aMfsDzcZTLLz/v5GQ==",
+      "note": "The canonical archive: packed once with npm pack from a clean clone (core.autocrlf=false) of the tag v0.25.1; every app that pins this version has the same bytes."
     },
     {
       "name": "@sjoerdvanloon/healthkit",
