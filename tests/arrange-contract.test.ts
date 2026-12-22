@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 // @ts-expect-error: a plain .mjs build script without types
 import { SCHEMA_FILES, schemaText } from "../scripts/write-schemas.mjs";
@@ -16,6 +17,7 @@ import {
   type ArrangeRequest,
 } from "../src/core/arrange/contract.ts";
 import { EXAMPLE_ARRANGEMENTS, EXAMPLE_BLOCKS } from "../src/core/arrange/examples.ts";
+import { ARRANGE_OPENAPI } from "../src/core/arrange/openapi.ts";
 import { simulateArrangement } from "../src/core/arrange/simulate.ts";
 import { parseEvent } from "../src/core/events.ts";
 import { GraphStore } from "../src/core/store.ts";
@@ -65,6 +67,26 @@ test("contract: public/schemas/ holds the schemas as they are in contract.ts (np
     const file = await readFile(new URL(`../public/schemas/${name}`, import.meta.url), "utf8");
     assert.equal(file, schemaText(schema), `public/schemas/${name} is out of date: run npm run schemas`);
   }
+});
+
+test("contract: the worker's OpenAPI contract has the operations and answers of its C# source", async () => {
+  const source = await readFile(new URL("../dotnet/src/ResourceGraph.Arranging.Worker/Arranging.cs", import.meta.url), "utf8");
+  const records = ["ResourceGraph.Arranging/Wire.cs", "ResourceGraph.Arranging.Worker/RunStore.cs"].map((file) => readFileSync(new URL(`../dotnet/src/${file}`, import.meta.url), "utf8")).join("\n");
+  const mapped = [...source.matchAll(/group\.Map(Get|Post|Put|Patch|Delete)\("([^"]*)"/g)].map(([, method, path]) => `${method.toLowerCase()} /api/arrange${path && `/${path}`}`);
+  const described = Object.entries(ARRANGE_OPENAPI.paths).flatMap(([path, item]) => Object.keys(item).filter((key) => key !== "parameters").map((method) => `${method} ${path}`));
+  assert.deepEqual(described.sort(), mapped.sort());
+
+  // The fields of a C# record, as its JSON names them; `?` is a field that can be left out.
+  const fields = (record: string) => {
+    const list = new RegExp(`record ${record}\\(([^)]*)\\)`).exec(records)![1].split(/,\s*(?![^<]*>)/);
+    return list.map((field) => /^(\S+?)(\??) (\w)(\w*)/.exec(field.trim())!).map(([, , optional, first, rest]) => ({ name: first.toLowerCase() + rest, optional: optional === "?" }));
+  };
+  const { Accepted, RunSummary, Problem } = ARRANGE_OPENAPI.components.schemas;
+  for (const [record, schema] of [["WireAccepted", Accepted], ["RunSummary", RunSummary], ["WireProblem", Problem]] as const) {
+    assert.deepEqual(Object.keys(schema.properties).sort(), fields(record).map((field) => field.name).sort(), record);
+    assert.deepEqual([...schema.required].sort(), fields(record).filter((field) => !field.optional).map((field) => field.name).sort(), `${record}: required`);
+  }
+  for (const [, name] of JSON.stringify(ARRANGE_OPENAPI).matchAll(/"#\/components\/schemas\/([^"]+)"/g)) assert.ok(name in ARRANGE_OPENAPI.components.schemas, name);
 });
 
 test("contract: a plan before anything runs, by reference or inline", () => {

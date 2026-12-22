@@ -54,22 +54,22 @@
     },
     {
       "path": "/api/arrange",
-      "documented": false,
+      "documented": true,
       "use": "api"
     },
     {
       "path": "/api/arrange/{id}",
-      "documented": false,
+      "documented": true,
       "use": "api"
     },
     {
       "path": "/api/arrange/{id}/claim",
-      "documented": false,
+      "documented": true,
       "use": "api"
     },
     {
       "path": "/api/arrange/{id}/events",
-      "documented": false,
+      "documented": true,
       "use": "api"
     },
     {
@@ -123,7 +123,13 @@
       "use": "own"
     }
   ],
-  "contracts": [],
+  "contracts": [
+    {
+      "file": "public/schemas/arrange-openapi.v3.json",
+      "url": "/schemas/arrange-openapi.v3.json",
+      "paths": 4
+    }
+  ],
   "docs": [],
   "mcp": null
 }

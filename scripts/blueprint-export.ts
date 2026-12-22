@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { toStatic } from "@sjoerdvanloon/blueprintkit";
 import { describeInterfaces, interfacesJson } from "@sjoerdvanloon/blueprintkit/interfaces";
 import { appBlueprint, ROUTES } from "../server/modules.ts";
+import { ARRANGE_OPENAPI, ARRANGE_OPENAPI_FILE, ARRANGE_OPENAPI_URL } from "../src/core/arrange/openapi.ts";
 
 const WORKER = new URL("../dotnet/src/ResourceGraph.Arranging.Worker/Arranging.cs", import.meta.url);
 
@@ -24,6 +25,7 @@ export async function exportedFiles(): Promise<[name: string, text: string][]> {
   const interfaces = describeInterfaces({
     app: "ResourceGraph",
     routes: [...ROUTES, ...workerRoutes(await readFile(WORKER, "utf8"))],
+    contracts: [{ file: ARRANGE_OPENAPI_FILE, url: ARRANGE_OPENAPI_URL, document: ARRANGE_OPENAPI }],
     // The admin page's API (AdminKit), and the key the site's own page gets to read the worker.
     own: ["/api/admin", "/api/worker-key"],
   });

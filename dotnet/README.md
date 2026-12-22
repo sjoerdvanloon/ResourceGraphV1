@@ -156,6 +156,9 @@ The JSON is contract version 3: [request](../public/schemas/arrange-request.v3.j
 [result](../public/schemas/arrange-result.v3.json). Both the C# tests and the site's tests read
 `tests/fixtures/typed-request.v3.json`, so the two cannot drift apart.
 
+The whole API is described in OpenAPI 3.1: [arrange-openapi.v3.json](../public/schemas/arrange-openapi.v3.json), online at
+https://resourcegraph.sjoerdvanloon.nl/schemas/arrange-openapi.v3.json.
+
 ## Secrets
 
 - The worker makes passwords; a request never has one. A spec property named like a secret is refused.
