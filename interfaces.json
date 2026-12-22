@@ -1,0 +1,129 @@
+{
+  "contract": "interfaces/v1",
+  "app": "ResourceGraph",
+  "routes": [
+    {
+      "path": "/api/admin/api-keys",
+      "documented": false,
+      "use": "own"
+    },
+    {
+      "path": "/api/admin/api-keys/{id}",
+      "documented": false,
+      "use": "own"
+    },
+    {
+      "path": "/api/admin/errors",
+      "documented": false,
+      "use": "own"
+    },
+    {
+      "path": "/api/admin/errors/test",
+      "documented": false,
+      "use": "own"
+    },
+    {
+      "path": "/api/admin/feedback",
+      "documented": false,
+      "use": "own"
+    },
+    {
+      "path": "/api/admin/feedback/{id}",
+      "documented": false,
+      "use": "own"
+    },
+    {
+      "path": "/api/admin/feedback/{id}/screenshot",
+      "documented": false,
+      "use": "own"
+    },
+    {
+      "path": "/api/admin/menu",
+      "documented": false,
+      "use": "own"
+    },
+    {
+      "path": "/api/admin/system/blueprint",
+      "documented": false,
+      "use": "own"
+    },
+    {
+      "path": "/api/admin/system/health",
+      "documented": false,
+      "use": "own"
+    },
+    {
+      "path": "/api/arrange",
+      "documented": false,
+      "use": "api"
+    },
+    {
+      "path": "/api/arrange/{id}",
+      "documented": false,
+      "use": "api"
+    },
+    {
+      "path": "/api/arrange/{id}/claim",
+      "documented": false,
+      "use": "api"
+    },
+    {
+      "path": "/api/arrange/{id}/events",
+      "documented": false,
+      "use": "api"
+    },
+    {
+      "path": "/api/auth/central",
+      "documented": false,
+      "use": "support"
+    },
+    {
+      "path": "/api/auth/central/renew",
+      "documented": false,
+      "use": "support"
+    },
+    {
+      "path": "/api/auth/central/return",
+      "documented": false,
+      "use": "support"
+    },
+    {
+      "path": "/api/auth/dev",
+      "documented": false,
+      "use": "support"
+    },
+    {
+      "path": "/api/auth/me",
+      "documented": false,
+      "use": "support"
+    },
+    {
+      "path": "/api/auth/signin",
+      "documented": false,
+      "use": "support"
+    },
+    {
+      "path": "/api/auth/signout",
+      "documented": false,
+      "use": "support"
+    },
+    {
+      "path": "/api/feedback-token",
+      "documented": false,
+      "use": "support"
+    },
+    {
+      "path": "/api/health",
+      "documented": false,
+      "use": "support"
+    },
+    {
+      "path": "/api/worker-key",
+      "documented": false,
+      "use": "own"
+    }
+  ],
+  "contracts": [],
+  "docs": [],
+  "mcp": null
+}

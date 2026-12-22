@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { createApp } from "../server/app.ts";
 import { createErrors, ROUTES } from "../server/modules.ts";
 import { keysHost, VIEW_KEY_NAME } from "../server/worker-keys.ts";
-import { staticBlueprint } from "../scripts/blueprint-export.ts";
+import { exportedFiles, workerRoutes } from "../scripts/blueprint-export.ts";
 
 const SITE = "http://localhost:5291";
 const ENV = { NODE_ENV: "development", SIGNIN_DEV: "on", ARRANGE_URL: "https://arrange.example" } as NodeJS.ProcessEnv;
@@ -90,8 +90,15 @@ test("errors: every route the function answers is in the policy, and no path goe
   assert.equal(errors.matchRoute("/api/something/private"), "/other");
 });
 
-test("blueprint.json is what npm run blueprint:export writes", async () => {
-  assert.equal(readFileSync(new URL("../blueprint.json", import.meta.url), "utf8").replaceAll("\r\n", "\n"), await staticBlueprint());
+test("blueprint.json and interfaces.json are what npm run blueprint:export writes", async () => {
+  for (const [name, text] of await exportedFiles())
+    assert.equal(readFileSync(new URL(`../${name}`, import.meta.url), "utf8").replaceAll("\r\n", "\n"), text, name);
+});
+
+test("interfaces.json: the worker's routes come from its C# source, once per path", () => {
+  const source = 'var group = app.MapGroup("/api/arrange");\ngroup.MapPost("", x);\ngroup.MapGet("", y);\ngroup.MapGet("{id}/events", z);';
+  assert.deepEqual(workerRoutes(source), ["/api/arrange", "/api/arrange/{id}/events"]);
+  assert.throws(() => workerRoutes("app.MapControllers();"), /No routes found/);
 });
 
 test("admin: revoking a key logs its id only", async (t) => {
